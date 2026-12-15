@@ -48,3 +48,13 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
     );
   });
 }
+
+/** Buffer de un campo BinData leído con `lean()` (mongoose devuelve `Binary` de bson). */
+export function toBuffer(v: unknown): Buffer | null {
+  if (v === null || v === undefined) return null;
+  if (Buffer.isBuffer(v)) return v;
+  const b = (v as { buffer?: unknown }).buffer;
+  if (b instanceof Uint8Array) return Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+  if (v instanceof Uint8Array) return Buffer.from(v);
+  return null;
+}

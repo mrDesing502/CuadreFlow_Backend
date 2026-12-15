@@ -1,0 +1,96 @@
+import mongoose, { type Types } from 'mongoose';
+import { TransactionModel } from './transactions.model.js';
+import { toBuffer } from '../../lib/db/mongo.js';
+
+/** Documento listo para insertar sin hidratar (lean): tipos finales ya calculados. */
+export interface NewTransaction {
+  businessId: Types.ObjectId;
+  periodId: Types.ObjectId;
+  importId: Types.ObjectId;
+  source: 'bank' | 'sales';
+  rowNo: number;
+  date: Date;
+  day: number;
+  amountCents: number;
+  currency: 'GTQ' | 'USD';
+  refRaw?: string;
+  refText: string;
+  refNums: string[];
+  refSig: string;
+  description?: string;
+  counterparty?: string;
+  channel: string;
+  processor?: string;
+  contentHash: Buffer;
+  rowHash: Buffer;
+  dup?: { inFile: boolean; ofTxId?: Types.ObjectId };
+  outOfPeriod?: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface BulkErrorLike {
+  code?: number;
+  writeErrors?: { code?: number; err?: { code?: number } }[] | { code?: number; err?: { code?: number } };
+}
+
+const isDupKeyOnly = (err: unknown): boolean => {
+  const e = err as BulkErrorLike;
+  const list = Array.isArray(e.writeErrors) ? e.writeErrors : e.writeErrors ? [e.writeErrors] : [];
+  if (list.length === 0) return e.code === 11000;
+  return list.every((w) => (w.code ?? w.err?.code) === 11000);
+};
+
+export const transactionsRepo = {
+  /**
+   * Inserción por lote, `ordered:false` + `lean` (02 §3.1). Los E11000 (fila ya insertada en un
+   * intento previo) cuentan como éxito idempotente; cualquier otro error hace fallar el job.
+   */
+  async insertBatch(docs: NewTransaction[]): Promise<void> {
+    if (docs.length === 0) return;
+    try {
+      await TransactionModel.insertMany(docs, { ordered: false, lean: true });
+    } catch (err) {
+      if (!isDupKeyOnly(err)) throw err;
+    }
+  },
+
+  /** Duplicados entre imports: 1 consulta por lote (índice businessId+source+contentHash). */
+  async findCrossImport(
+    businessId: Types.ObjectId,
+    source: 'bank' | 'sales',
+    importId: Types.ObjectId,
+    hashes: Buffer[],
+  ): Promise<Map<string, Types.ObjectId>> {
+    const out = new Map<string, Types.ObjectId>();
+    if (hashes.length === 0) return out;
+    const found = await TransactionModel.find(
+      {
+        businessId,
+        source,
+        // Operadores construidos por el servidor (no vienen del cliente): se marcan como confiables.
+        contentHash: mongoose.trusted({ $in: hashes }),
+        importId: mongoose.trusted({ $ne: importId }),
+      },
+      { contentHash: 1 },
+    )
+      .lean<{ _id: Types.ObjectId; contentHash: unknown }[]>()
+      .exec();
+    for (const t of found) {
+      const buf = toBuffer(t.contentHash);
+      if (!buf) continue;
+      const key = buf.toString('hex');
+      if (!out.has(key)) out.set(key, t._id);
+    }
+    return out;
+  },
+
+  async deleteByImport(importId: Types.ObjectId): Promise<number> {
+    const r = await TransactionModel.deleteMany({ importId }).exec();
+    return r.deletedCount;
+  },
+
+  countByImport(importId: Types.ObjectId) {
+    return TransactionModel.countDocuments({ importId }).exec();
+  },
+};

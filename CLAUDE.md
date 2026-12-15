@@ -20,6 +20,8 @@ npm run dev:worker              # workers (WORKER_QUEUES), salud en 127.0.0.1:94
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | eslint (flat config, typescript-eslint strict) |
 | `npm test` | Vitest + supertest + mongodb-memory-server (ReplSet). **Requiere Redis real**: `docker compose up -d redis` |
+| `npm run test:slow` | Prueba de carga de 50k filas (CSV y XLSX) midiendo RSS y tiempo (`test/slow/`) |
+| `npm run db:seed` | Siembra plantillas de sistema (idempotente; el API también lo hace al arrancar) |
 | `npm run build` / `npm start` / `npm run start:worker` | compila a `dist/` y arranca |
 | `npm audit --audit-level=high` | debe salir limpio |
 
@@ -29,8 +31,9 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 - `src/app.ts` `createApp(deps)` sin listen · `src/server.ts` API · `src/worker.ts` workers.
 - `src/config/` `env.ts` (zod, único lector de `process.env`) y `logger.ts` (pino + `redact`).
 - `src/lib/http` (AppError, errorHandler, validate, requestId, CORS/Origin, rate limit), `lib/db`, `lib/queue` (ioredis, colas, payloads), `lib/shutdown.ts`.
-- `src/modules/<m>/` con capas `routes → controller → service → repo → model` (+ `schemas`, `__tests__`). Hoy: `auth`, `users`, `activity`. El resto son carpetas vacías para F1+.
-- `src/workers/processors.ts`: esqueletos por cola (F1/F3/F5 los reemplazan). `src/engine/`: motor puro (F3).
+- `src/modules/<m>/` con capas `routes → controller → service → repo → model` (+ `schemas`, `__tests__`). Hoy: `auth`, `users`, `activity`, `templates`, `imports`, `transactions`, `periods` (mínimo), `jobs`.
+- `src/lib/normalize/` normalizador GT puro (fechas → `day`, montos → centavos, referencias → `refText`/`refNums`, hashes). `src/lib/files/` subida (multer + UUID + SHA-256), magic bytes, pre-scan de zip, anti fórmulas.
+- `src/workers/normalize/` (parsers CSV/XLSX por streams + `processor.ts`), `src/workers/maintenance/`; `processors.ts` los cablea (`match`/`export` siguen como esqueletos). `src/engine/`: motor puro (F3).
 
 ## Convenciones
 - Errores: `throw` de `AppError`/`Errors.*`; el handler responde `{error:{code,message,details,requestId}}` y nunca expone stack.
@@ -38,7 +41,9 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 - Deny-by-default: en `/api/v1` todo va detrás de `requireAuth` salvo `POST /auth/login`. Roles con `requireRole('owner')`.
 - Sesión: token opaco de 256 bits en cookie `__Host-cf_sid` (`HttpOnly; Secure; SameSite=Strict`); en Redis solo su SHA-256 (`cf:sess:*`).
 - `businessId` en todos los documentos y primero en los índices (excepción: `users.email`, único global para el login).
-- Jobs: payload solo con IDs (`lib/queue/queues.ts`), `jobId` determinista, idempotentes.
+- Jobs: payload solo con IDs (`lib/queue/queues.ts`), `jobId` determinista con `-` (BullMQ prohíbe `:`), idempotentes.
+- Con `sanitizeFilter` activo, los operadores construidos por el servidor van con `mongoose.trusted({...})`; BinData leído con `lean()` → `toBuffer()`.
+- Ingesta: archivos crudos solo en `UPLOAD_DIR` (0700, nombre UUID); nunca se guarda la fila cruda; mensajes de error sin contenido de celdas.
 - Dinero en centavos enteros; fechas en UTC.
 - `no-console` y prohibido `process.env` fuera de `config/env.ts` (lo vigila eslint).
 - Commits sin atribución a Claude/Anthropic.

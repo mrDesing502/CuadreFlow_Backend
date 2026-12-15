@@ -1,0 +1,27 @@
+import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
+
+export const PERIOD_STATUSES = ['open', 'closing', 'closed'] as const;
+export type PeriodStatus = (typeof PERIOD_STATUSES)[number];
+
+/**
+ * 02 §1.3 — versión mínima para F1 (ligar imports a un período y detectar `outOfPeriod`).
+ * F4 añade el ciclo de cierre, el arrastre y `activeReconciliationId`.
+ */
+const periodSchema = new Schema(
+  {
+    businessId: { type: Schema.Types.ObjectId, required: true },
+    key: { type: String, required: true, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
+    /** Instantes reales: medianoche de Guatemala (UTC-6) = 06:00Z. `endsAt` exclusivo. */
+    startsAt: { type: Date, required: true },
+    endsAt: { type: Date, required: true },
+    status: { type: String, enum: PERIOD_STATUSES, required: true, default: 'open' },
+    writeSeq: { type: Number, required: true, default: 0 },
+    version: { type: Number, required: true, default: 1 },
+  },
+  { timestamps: true, collection: 'periods' },
+);
+
+periodSchema.index({ businessId: 1, key: 1 }, { unique: true });
+
+export type PeriodDoc = InferSchemaType<typeof periodSchema> & { _id: Types.ObjectId };
+export const PeriodModel = model('Period', periodSchema);
