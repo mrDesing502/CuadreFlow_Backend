@@ -16,6 +16,14 @@ import { requireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthController } from './modules/auth/auth.controller.js';
 import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
+import type { Queues } from './lib/queue/queues.js';
+import { singleFileUpload } from './lib/files/upload.js';
+import { templatesRoutes } from './modules/templates/templates.routes.js';
+import { createImportsService } from './modules/imports/imports.service.js';
+import { createImportsController } from './modules/imports/imports.controller.js';
+import { importsRoutes } from './modules/imports/imports.routes.js';
+import { createJobsService } from './modules/jobs/jobs.service.js';
+import { jobsRoutes } from './modules/jobs/jobs.routes.js';
 
 export type AppEnv = Pick<
   Env,
@@ -26,18 +34,23 @@ export type AppEnv = Pick<
   | 'RATE_LIMIT_WINDOW_MS'
   | 'RATE_LIMIT_MAX'
   | 'LOGIN_RATE_LIMIT_MAX'
+  | 'UPLOAD_DIR'
+  | 'MAX_UPLOAD_MB'
+  | 'UPLOAD_RATE_LIMIT_MAX'
 >;
 
 export interface AppDeps {
   env: AppEnv;
   logger: Logger;
   redis: Redis;
+  /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
+  queues?: Pick<Queues, 'normalize'>;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
 
 /** Express sin listen (testeable con supertest). */
-export function createApp({ env, logger, redis, isShuttingDown = () => false }: AppDeps): Express {
+export function createApp({ env, logger, redis, queues, isShuttingDown = () => false }: AppDeps): Express {
   const app = express();
 
   app.disable('x-powered-by');
@@ -90,6 +103,23 @@ export function createApp({ env, logger, redis, isShuttingDown = () => false }: 
   // Deny-by-default: todo lo que sigue (incluidas rutas inexistentes) exige sesión.
   api.use(requireAuth(sessions));
   api.use('/auth', authPrivateRoutes(authCtrl));
+  api.use('/templates', templatesRoutes());
+  api.use(
+    '/imports',
+    importsRoutes(
+      createImportsController(createImportsService({ normalizeQueue: queues?.normalize })),
+      // Subidas: por usuario y hora (04, requisito 9).
+      redisRateLimit({
+        redis,
+        prefix: 'upload',
+        windowMs: 3_600_000,
+        limit: env.UPLOAD_RATE_LIMIT_MAX,
+        keyGenerator: (req) => `u:${req.auth?.userId ?? 'anon'}`,
+      }),
+      singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
+    ),
+  );
+  api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize })));
   api.use(notFoundHandler);
   app.use('/api/v1', api);
 

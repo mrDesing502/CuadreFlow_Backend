@@ -31,11 +31,14 @@ export const defaultJobOptions: Record<QueueName, DefaultJobOptions> = {
   maintenance: { attempts: 1, ...retention },
 };
 
-/** jobId determinista: BullMQ rechaza duplicados (doble clic, reintentos del cliente). */
+/**
+ * jobId determinista: BullMQ rechaza duplicados (doble clic, reintentos del cliente).
+ * Separador `-` y no `:` (01 §2.2): BullMQ ≥5 lanza "Custom Id cannot contain :".
+ */
 export const jobIds = {
-  normalize: (p: JobPayload<'normalize'>) => `normalize:${p.importId}`,
-  match: (p: JobPayload<'match'>) => `match:${p.reconciliationId}:${p.runId}`,
-  export: (p: JobPayload<'export'>) => `export:${p.exportId}`,
+  normalize: (p: JobPayload<'normalize'>) => `normalize-${p.importId}`,
+  match: (p: JobPayload<'match'>) => `match-${p.reconciliationId}-${p.runId}`,
+  export: (p: JobPayload<'export'>) => `export-${p.exportId}`,
 };
 
 export type Queues = Record<QueueName, Queue>;
