@@ -1,0 +1,50 @@
+import mongoose from 'mongoose';
+import type { Logger } from 'pino';
+
+// Defensa contra inyección NoSQL (04, requisito 4): `$`-operadores en filtros se
+// envuelven en $eq y los campos fuera del esquema se descartan de las consultas.
+mongoose.set('sanitizeFilter', true);
+mongoose.set('strictQuery', true);
+
+export async function connectMongo(uri: string, log: Logger): Promise<typeof mongoose> {
+  mongoose.connection.on('disconnected', () => log.warn('mongo desconectado'));
+  mongoose.connection.on('reconnected', () => log.info('mongo reconectado'));
+  const conn = await mongoose.connect(uri, {
+    serverSelectionTimeoutMS: 5000,
+    writeConcern: { w: 'majority' },
+  });
+  log.info('mongo conectado');
+  return conn;
+}
+
+export async function disconnectMongo(): Promise<void> {
+  await mongoose.disconnect();
+}
+
+/** Ping con timeout para /ready. */
+export async function pingMongo(timeoutMs = 1000): Promise<boolean> {
+  const db = mongoose.connection.db;
+  if (mongoose.connection.readyState !== 1 || !db) return false;
+  try {
+    await withTimeout(db.admin().ping(), timeoutMs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(t);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}

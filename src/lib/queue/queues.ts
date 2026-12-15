@@ -1,0 +1,52 @@
+import { Queue, type ConnectionOptions, type DefaultJobOptions } from 'bullmq';
+import { z } from 'zod';
+import { QUEUE_NAMES, type QueueName } from '../../config/env.js';
+
+export { QUEUE_NAMES, type QueueName };
+
+const objectId = z.string().regex(/^[a-f0-9]{24}$/);
+
+/** Los jobs solo transportan IDs (04, requisito 8); el dato vive en Mongo. */
+export const jobPayloadSchemas = {
+  normalize: z.object({ importId: objectId, requestId: z.string().optional() }).strict(),
+  match: z
+    .object({ reconciliationId: objectId, runId: objectId, requestId: z.string().optional() })
+    .strict(),
+  export: z.object({ exportId: objectId, requestId: z.string().optional() }).strict(),
+  maintenance: z.object({}).strict(),
+} satisfies Record<QueueName, z.ZodType>;
+
+export type JobPayload<Q extends QueueName> = z.infer<(typeof jobPayloadSchemas)[Q]>;
+
+const retention = {
+  removeOnComplete: { age: 86_400, count: 1000 },
+  removeOnFail: { age: 7 * 86_400 },
+};
+
+/** Opciones por cola (01 §2.1). */
+export const defaultJobOptions: Record<QueueName, DefaultJobOptions> = {
+  normalize: { attempts: 3, backoff: { type: 'exponential', delay: 5000 }, ...retention },
+  match: { attempts: 2, backoff: { type: 'exponential', delay: 10_000 }, ...retention },
+  export: { attempts: 3, backoff: { type: 'exponential', delay: 5000 }, ...retention },
+  maintenance: { attempts: 1, ...retention },
+};
+
+/** jobId determinista: BullMQ rechaza duplicados (doble clic, reintentos del cliente). */
+export const jobIds = {
+  normalize: (p: JobPayload<'normalize'>) => `normalize:${p.importId}`,
+  match: (p: JobPayload<'match'>) => `match:${p.reconciliationId}:${p.runId}`,
+  export: (p: JobPayload<'export'>) => `export:${p.exportId}`,
+};
+
+export type Queues = Record<QueueName, Queue>;
+
+export function createQueues(connection: ConnectionOptions): Queues {
+  const entries = QUEUE_NAMES.map(
+    (name) => [name, new Queue(name, { connection, defaultJobOptions: defaultJobOptions[name] })] as const,
+  );
+  return Object.fromEntries(entries) as Queues;
+}
+
+export async function closeQueues(queues: Queues): Promise<void> {
+  await Promise.all(Object.values(queues).map((q) => q.close()));
+}

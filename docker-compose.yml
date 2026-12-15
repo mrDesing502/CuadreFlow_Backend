@@ -1,0 +1,67 @@
+# Infraestructura local de CuadreFlow. Las credenciales salen de .env (ver .env.example).
+# Puertos publicados SOLO en 127.0.0.1: Docker se salta el firewall del host (04, requisito 2).
+name: cuadreflow
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    # Replica set de un nodo (transacciones). Con auth + replSet Mongo exige keyFile:
+    # el entrypoint lo genera una sola vez dentro del volumen de datos.
+    entrypoint: ["bash", "/scripts/entrypoint.sh"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?falta MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?falta MONGO_ROOT_PASSWORD}
+      MONGO_APP_DB: ${MONGO_APP_DB:-cuadreflow}
+      MONGO_APP_USER: ${MONGO_APP_USER:?falta MONGO_APP_USER}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?falta MONGO_APP_PASSWORD}
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+      - ./docker/mongo/entrypoint.sh:/scripts/entrypoint.sh:ro
+      - ./docker/mongo/init-app-user.sh:/docker-entrypoint-initdb.d/10-init-app-user.sh:ro
+    healthcheck:
+      # Inicia el replica set la primera vez y luego comprueba que haya PRIMARY.
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD"
+          --authenticationDatabase admin --eval
+          "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok }"
+          | grep -q 1
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    stop_grace_period: 30s
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?falta REDIS_PASSWORD}
+      - --appendonly
+      - "yes"
+      # BullMQ necesita que Redis no expulse claves.
+      - --maxmemory-policy
+      - noeviction
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mongo-data:
+  mongo-config:
+  redis-data:

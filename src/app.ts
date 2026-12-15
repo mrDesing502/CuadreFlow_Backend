@@ -1,0 +1,99 @@
+import express, { type Express } from 'express';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import { pinoHttp } from 'pino-http';
+import type { Logger } from 'pino';
+import type { Redis } from 'ioredis';
+import type { Env } from './config/env.js';
+import { errorHandler, notFoundHandler } from './lib/http/errorHandler.js';
+import { genRequestId } from './lib/http/requestId.js';
+import { corsWhitelist, verifyOrigin } from './lib/http/security.js';
+import { redisRateLimit } from './lib/http/rateLimit.js';
+import { pingMongo } from './lib/db/mongo.js';
+import { pingRedis } from './lib/queue/redis.js';
+import { createSessionStore } from './modules/auth/session.store.js';
+import { requireAuth } from './modules/auth/auth.middleware.js';
+import { createAuthService } from './modules/auth/auth.service.js';
+import { createAuthController } from './modules/auth/auth.controller.js';
+import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
+
+export type AppEnv = Pick<
+  Env,
+  | 'TRUST_PROXY'
+  | 'CORS_ORIGINS'
+  | 'BODY_LIMIT'
+  | 'SESSION_TTL_HOURS'
+  | 'RATE_LIMIT_WINDOW_MS'
+  | 'RATE_LIMIT_MAX'
+  | 'LOGIN_RATE_LIMIT_MAX'
+>;
+
+export interface AppDeps {
+  env: AppEnv;
+  logger: Logger;
+  redis: Redis;
+  /** true mientras el proceso se apaga: /ready responde 503. */
+  isShuttingDown?: () => boolean;
+}
+
+/** Express sin listen (testeable con supertest). */
+export function createApp({ env, logger, redis, isShuttingDown = () => false }: AppDeps): Express {
+  const app = express();
+
+  app.disable('x-powered-by');
+  // Explícito (00-decisiones): con un número de saltos o IPs, req.ip no se puede falsear.
+  app.set('trust proxy', env.TRUST_PROXY);
+  // Sin objetos anidados en req.query (?sort[$where]=...) — 04, requisito 4.
+  app.set('query parser', 'simple');
+
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: genRequestId,
+      autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/ready' },
+      serializers: {
+        req: (req: { id: unknown; method: string; url: string }) => ({ id: req.id, method: req.method, url: req.url }),
+      },
+    }),
+  );
+  app.use(helmet());
+  app.use(corsWhitelist(env.CORS_ORIGINS));
+
+  // --- Sistema (públicos, sin prefijo) ---
+  const started = Date.now();
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok', uptimeS: Math.round((Date.now() - started) / 1000) });
+  });
+  app.get('/ready', async (_req, res) => {
+    const [mongo, red] = await Promise.all([pingMongo(), pingRedis(redis)]);
+    const ok = mongo && red && !isShuttingDown();
+    res.status(ok ? 200 : 503).json({ mongo: mongo ? 'up' : 'down', redis: red ? 'up' : 'down' });
+  });
+
+  // --- API ---
+  app.use(verifyOrigin(env.CORS_ORIGINS));
+  app.use(express.json({ limit: env.BODY_LIMIT }));
+  app.use(cookieParser());
+
+  const sessions = createSessionStore(redis, env.SESSION_TTL_HOURS * 3600);
+  const authCtrl = createAuthController(createAuthService(sessions), sessions.ttlSeconds);
+
+  const api = express.Router();
+  api.use(redisRateLimit({ redis, prefix: 'api', windowMs: env.RATE_LIMIT_WINDOW_MS, limit: env.RATE_LIMIT_MAX }));
+  api.use(
+    '/auth',
+    authPublicRoutes(
+      authCtrl,
+      redisRateLimit({ redis, prefix: 'login', windowMs: env.RATE_LIMIT_WINDOW_MS, limit: env.LOGIN_RATE_LIMIT_MAX }),
+    ),
+  );
+  // Deny-by-default: todo lo que sigue (incluidas rutas inexistentes) exige sesión.
+  api.use(requireAuth(sessions));
+  api.use('/auth', authPrivateRoutes(authCtrl));
+  api.use(notFoundHandler);
+  app.use('/api/v1', api);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}
