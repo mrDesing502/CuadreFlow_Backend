@@ -1,0 +1,80 @@
+name: CI
+
+# Corre en cada PR hacia main o dev y en cada push a esas ramas.
+# El job "ci" es el check obligatorio de la protección de ramas: no cambies su nombre
+# sin actualizar la regla en GitHub.
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      # Redis real: BullMQ y el rate limit no funcionan con mocks.
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli -a ci-redis-pass ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+        env:
+          REDIS_ARGS: --requirepass ci-redis-pass
+
+    env:
+      # Solo valores de CI, sin secretos reales. Mongo lo levanta mongodb-memory-server.
+      NODE_ENV: test
+      TEST_REDIS_URL: redis://:ci-redis-pass@localhost:6379/15
+      REDIS_URL: redis://:ci-redis-pass@localhost:6379/0
+      MONGO_URI: mongodb://ci:ci-pass@localhost:27017/cuadreflow?replicaSet=rs0&authSource=cuadreflow
+      TRUST_PROXY: 'false'
+      CORS_ORIGINS: http://localhost:5173
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache de binarios de MongoDB
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Instalar dependencias
+        # Los install scripts están denegados (allowScripts en package.json).
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Auditoría de dependencias
+        run: npm audit --audit-level=high
