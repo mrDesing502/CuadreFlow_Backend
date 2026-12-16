@@ -3,11 +3,13 @@ import { Errors } from '../../lib/http/errors.js';
 import { importsRepo } from '../imports/imports.repo.js';
 import type { ImportStatus } from '../imports/imports.model.js';
 import type { RunStatus } from '../reconciliations/reconciliations.model.js';
+import { periodsRepo } from '../periods/periods.repo.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 
 export interface JobsDeps {
   normalizeQueue?: Pick<Queue, 'getJob'>;
   matchQueue?: Pick<Queue, 'getJob'>;
+  maintenanceQueue?: Pick<Queue, 'getJob'>;
 }
 
 type JobState = 'waiting' | 'active' | 'completed' | 'failed' | 'delayed';
@@ -62,9 +64,29 @@ export function createJobsService(deps: JobsDeps) {
     };
   }
 
+  /** `close-<periodId>-v<n>`: el período debe ser del negocio; sin job en Redis, el estado sale del período. */
+  async function getCloseJob(businessId: string, id: string, periodId: string) {
+    const period = await periodsRepo.findById(businessId, periodId);
+    if (!period || period.status === 'open') throw Errors.notFound('Job no encontrado');
+    const job = deps.maintenanceQueue ? await deps.maintenanceQueue.getJob(id).catch(() => undefined) : undefined;
+    const final = period.status === 'closed';
+    const state: JobState = job && !final ? normalizeState(await job.getState()) : final ? 'completed' : 'active';
+    return {
+      id,
+      queue: 'maintenance',
+      state,
+      progress: { phase: period.status, processed: period.carryover?.count ?? null, total: null },
+      resourceId: periodId,
+      failedReason: state === 'failed' ? 'Error al cerrar el período' : null,
+      attemptsMade: job?.attemptsMade ?? 0,
+      finishedAt: period.closedAt ?? (job?.finishedOn ? new Date(job.finishedOn) : null),
+    };
+  }
+
   return {
     async get(businessId: string, id: string) {
       const [queue, resourceId, runId] = id.split('-') as [string, string, string | undefined];
+      if (queue === 'close') return getCloseJob(businessId, id, resourceId);
       if (queue === 'match') return getMatchJob(businessId, id, resourceId, runId ?? '');
       // export (F5) aún no tiene recursos: deny-by-default.
       if (queue !== 'normalize') throw Errors.notFound('Job no encontrado');

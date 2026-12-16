@@ -8,6 +8,7 @@ export const ACTIVITY_ACTIONS = [
   'match.reject',
   'match.rematch',
   'match.manual',
+  'period.create',
   'period.close',
   'period.reopen',
 ] as const;

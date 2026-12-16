@@ -25,6 +25,8 @@ const importSchema = new Schema(
     periodId: { type: Schema.Types.ObjectId, required: true },
     kind: { type: String, enum: ['file', 'carryover'], required: true, default: 'file' },
     source: { type: String, enum: SOURCES, required: true },
+    /** Solo `carryover`: período cerrado del que vienen las filas arrastradas. */
+    carriedFromPeriodId: { type: Schema.Types.ObjectId },
     templateId: { type: Schema.Types.ObjectId },
     /** Copia de la plantilla usada (reproducibilidad aunque luego se edite o borre). */
     templateSnapshot: { type: Schema.Types.Mixed },
@@ -65,6 +67,11 @@ importSchema.index(
     partialFilterExpression: { kind: 'file', status: { $in: ['queued', 'processing', 'done'] } },
     name: 'uniq_file_per_business',
   },
+);
+// Un solo arrastre por (destino, fuente, origen): el cierre reanudable hace upsert (02 §4.3).
+importSchema.index(
+  { businessId: 1, periodId: 1, source: 1, carriedFromPeriodId: 1 },
+  { unique: true, partialFilterExpression: { kind: 'carryover' }, name: 'uniq_carryover_per_source' },
 );
 importSchema.index({ businessId: 1, periodId: 1, status: 1, createdAt: -1 });
 importSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });

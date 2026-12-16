@@ -21,6 +21,13 @@ export const reconciliationsRepo = {
     return { rec, runNo: rec.lastRunNo };
   },
 
+  findByPeriod(businessId: Types.ObjectId, periodId: Types.ObjectId) {
+    return ReconciliationModel.findOne({ businessId, periodId }).lean<ReconciliationDoc>().exec();
+  },
+  async hasRunInProgress(businessId: Types.ObjectId, periodId: Types.ObjectId): Promise<boolean> {
+    return !!(await RunModel.exists({ businessId, periodId, status: mongoose.trusted({ $in: ['queued', 'running'] }) }).exec());
+  },
+
   findById(businessId: string, id: string) {
     return ReconciliationModel.findOne({ _id: id, businessId: new Types.ObjectId(businessId) }).lean<ReconciliationDoc>().exec();
   },

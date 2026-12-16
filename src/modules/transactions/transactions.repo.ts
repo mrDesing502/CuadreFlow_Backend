@@ -25,6 +25,7 @@ export interface NewTransaction {
   rowHash: Buffer;
   dup?: { inFile: boolean; ofTxId?: Types.ObjectId };
   outOfPeriod?: boolean;
+  carriedFromTxId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
