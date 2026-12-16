@@ -26,7 +26,7 @@ function saleDays(ctx: EngineContext, b: Item, maxBiz: number): number[] {
  * con un número compartido: un monto igual a una sola venta no prueba nada cuando el depósito
  * suele agrupar varias (van a P5, cortes de caja).
  */
-export function exactAndToleranceEdges(ctx: EngineContext): Edge[] {
+export function exactAndToleranceEdges(ctx: EngineContext, only: 'exact' | 'tolerance' | 'all' = 'all'): Edge[] {
   const w = ctx.settings.weights;
   const t = ctx.settings.tolerance;
   const edges: Edge[] = [];
@@ -53,6 +53,7 @@ export function exactAndToleranceEdges(ctx: EngineContext): Edge[] {
         if (ctx.contradicts(b, s, ref)) continue;
         if (!ref.strong && (ctx.anchoredElsewhere(s, b) || ctx.anchoredElsewhere(b, s))) continue;
         const exact = residual === 0;
+        if (only === 'exact' ? !exact : only === 'tolerance' && exact) continue;
         // Monto distinto + referencia que no confirma = dos debilidades: no se propone.
         if (!exact && !ctx.confirms(b, s, ref)) continue;
         const pass = exact && (shared || (date.bizLag >= 0 && date.bizLag <= 1)) ? 'P1' : 'P2';
@@ -148,6 +149,16 @@ export function commissionEdges(ctx: EngineContext): Edge[] {
  * referencia no debe ganarle en silencio a la verdadera de 2 días con referencia).
  */
 export function oneToOneStage(ctx: EngineContext): EngineMatch[] {
-  const edges = capEdges([...exactAndToleranceEdges(ctx), ...commissionEdges(ctx)], MAX_EDGES_PER_ITEM);
+  const edges = capEdges([...exactAndToleranceEdges(ctx, 'exact'), ...commissionEdges(ctx)], MAX_EDGES_PER_ITEM);
+  return assignGreedy(ctx, edges, { allowAuto: true }).map((d) => decisionToMatch(ctx, d));
+}
+
+/**
+ * P2 con monto distinto (tolerancia), diferido hasta después de P5: un abono parcial de un N:1 o
+ * una venta de un 1:N suele estar a pocos centavos de otra venta del mismo cliente; lo exacto
+ * (incluidas las sumas) tiene prioridad sobre lo aproximado.
+ */
+export function toleranceStage(ctx: EngineContext): EngineMatch[] {
+  const edges = capEdges(exactAndToleranceEdges(ctx, 'tolerance'), MAX_EDGES_PER_ITEM);
   return assignGreedy(ctx, edges, { allowAuto: true }).map((d) => decisionToMatch(ctx, d));
 }
