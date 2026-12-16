@@ -3,7 +3,7 @@ import { leftoverAlerts } from './alerts.js';
 import { EngineContext, FREE, type Item } from './context.js';
 import { makeParts } from './score.js';
 import { p0Filters } from './passes/p0Filters.js';
-import { oneToOneStage } from './passes/p1p3aOneToOne.js';
+import { oneToOneStage, toleranceStage } from './passes/p1p3aOneToOne.js';
 import { p3bBatch } from './passes/p3bBatch.js';
 import { p4Fuzzy } from './passes/p4Fuzzy.js';
 import { p5Subset } from './passes/p5Subset.js';
@@ -14,7 +14,7 @@ import type { EngineInput, EngineMatch, EngineStats, StageResult } from './types
  * explícitos). Es un generador: entrega el resultado de cada etapa para que el worker lo escriba
  * (bulkWrite por pasada) y ceda el event loop entre etapas.
  *
- *   manual (decisiones heredadas) → P0 filtros → P1/P2/P3a 1:1 → P3b lote → P4 fuzzy → P5 subset
+ *   manual (decisiones heredadas) → P0 filtros → P1/P2/P3a 1:1 → P3b lote → P5 subset + P2 con tolerancia → P4 fuzzy
  *   → alertas de lo que quedó libre.
  */
 export function* runEngine(input: EngineInput, opts: { now?: () => number } = {}): Generator<StageResult, EngineStats> {
@@ -25,9 +25,10 @@ export function* runEngine(input: EngineInput, opts: { now?: () => number } = {}
   yield { stage: 'P0', matches: [], alerts: p0Filters(ctx) };
   yield { stage: 'P1-P3a', matches: oneToOneStage(ctx), alerts: [] };
   yield { stage: 'P3b', matches: p3bBatch(ctx), alerts: [] };
+  const subsets = p5Subset(ctx, now() + ctx.settings.subsetSum.wallClockMs);
+  yield { stage: 'P5', matches: [...subsets, ...toleranceStage(ctx)], alerts: [] };
   const fuzzy = p4Fuzzy(ctx);
   yield { stage: 'P4', matches: fuzzy.matches, alerts: fuzzy.alerts };
-  yield { stage: 'P5', matches: p5Subset(ctx, now() + ctx.settings.subsetSum.wallClockMs), alerts: [] };
   yield { stage: 'leftovers', matches: [], alerts: leftoverAlerts(ctx) };
   return ctx.stats;
 }

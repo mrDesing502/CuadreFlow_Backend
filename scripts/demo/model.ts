@@ -245,7 +245,38 @@ export function generateDemo(opts: GenerateOptions): DemoData {
   // detalle de liquidación del procesador (F3: el motor la vería como lote incompleto).
   const batchSettled = (s: DraftSale) =>
     s.channel === 'card' && findProcessor(DEMO_COMMISSIONS, s.processor)?.settlement.mode === 'daily_batch';
-  const unpaid = takeRole(errCount('venta_sin_cobro'), (s) => s.day <= lastDay - cfg.lagMax && !batchSettled(s));
+  // Tampoco se siembra donde el error sería indistinguible por construcción: otra venta del
+  // mismo día, canal y monto (transferencia o efectivo) hace intercambiable a la faltante.
+  const sameKey = new Map<string, number>();
+  const dupKey = (s: DraftSale) => `${s.channel}|${s.day}|${s.amountCents}`;
+  for (const s of drafts) if (s.channel !== 'card') sameKey.set(dupKey(s), (sameKey.get(dupKey(s)) ?? 0) + 1);
+  // Efectivo: si dos ventanas distintas (≤5 ventas consecutivas del día) suman lo mismo y una
+  // contiene a la venta, quitarla deja otra ventana con la suma del depósito (indistinguible).
+  const cashDays = new Map<number, DraftSale[]>();
+  for (const s of drafts) if (s.channel === 'cash') cashDays.set(s.day, [...(cashDays.get(s.day) ?? []), s]);
+  const collidingCash = new Set<number>();
+  for (const list of cashDays.values()) {
+    const bySum = new Map<number, { from: number; to: number }[]>();
+    for (let a = 0; a < list.length; a++) {
+      let sum = 0;
+      for (let b = a; b < Math.min(list.length, a + 5); b++) {
+        sum += list[b]?.amountCents ?? 0;
+        const arr = bySum.get(sum) ?? [];
+        arr.push({ from: a, to: b });
+        bySum.set(sum, arr);
+      }
+    }
+    for (const arr of bySum.values()) {
+      if (arr.length < 2) continue;
+      for (const w of arr) for (let k = w.from; k <= w.to; k++) collidingCash.add(list[k]?.id ?? -1);
+    }
+  }
+  const distinguishable = (s: DraftSale) =>
+    s.channel === 'card' || ((sameKey.get(dupKey(s)) ?? 0) === 1 && !collidingCash.has(s.id));
+  const unpaid = takeRole(
+    errCount('venta_sin_cobro'),
+    (s) => s.day <= lastDay - cfg.lagMax && !batchSettled(s) && distinguishable(s),
+  );
   const altered = takeRole(errCount('monto_alterado'), (s) => isTransfer(s) || s.processor === 'BAC');
   const late = takeRole(errCount('fecha_fuera_de_rango'), isTransfer);
   const partial = takeRole(Math.round(N * cfg.partialPct), (s) => isTransfer(s) && s.amountCents >= 3_000);

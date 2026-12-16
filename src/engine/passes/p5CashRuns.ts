@@ -45,7 +45,6 @@ export function cashRuns(ctx: EngineContext): EngineMatch[] {
 function runRound(ctx: EngineContext): EngineMatch[] {
   const { maxItems } = ctx.settings.subsetSum;
   const maxGap = Math.max(0, Math.min(1, ctx.settings.cashRuns.maxGap));
-  const perItem = ctx.settings.tolerance.perItemCents;
   const lagMax = ctx.settings.window.lagMaxDays;
   const lagMin = ctx.settings.window.lagMin;
 
@@ -64,8 +63,8 @@ function runRound(ctx: EngineContext): EngineMatch[] {
   }
 
   /** Depósitos libres con ese monto (± tolerancia) cuya fecha encaja con el día de venta. */
-  const depositsFor = (byAmount: Map<number, Item[]>, sum: number, k: number, saleDay: number): Item[] => {
-    const tol = perItem * k;
+  const depositsFor = (byAmount: Map<number, Item[]>, sum: number, _k: number, saleDay: number): Item[] => {
+    const tol = 0; // el depósito de efectivo es exacto: con tolerancia por ítem aparecían ventanas casuales
     let found: Item[] | null = null;
     for (let v = sum - tol; v <= sum + tol; v++) {
       const list = byAmount.get(v);
@@ -170,8 +169,14 @@ function runRound(ctx: EngineContext): EngineMatch[] {
   // Un depósito reclamado por varios tramos: gana el seguro, luego el de menor desfase.
   const claims = new Map<Item, number>();
   for (const c of chosen) for (const b of c.w.deposits) claims.set(b, (claims.get(b) ?? 0) + 1);
+  // Un depósito casi nunca tarda más que el resto: ante el mismo monto exacto gana el tramo más cercano.
+  const lagOf = (c: Chosen) => {
+    const first = c.w.items[0] as Item;
+    return Math.min(...c.w.deposits.map((b) => ctx.bizLag(first.day, b.day)));
+  };
   chosen.sort(
     (x, y) =>
+      lagOf(x) - lagOf(y) ||
       Number(y.certain) - Number(x.certain) ||
       x.w.deposits.length - y.w.deposits.length ||
       compareItems(x.w.items[0] as Item, y.w.items[0] as Item),
