@@ -25,6 +25,8 @@ import { importsRoutes } from './modules/imports/imports.routes.js';
 import { createJobsService } from './modules/jobs/jobs.service.js';
 import { jobsRoutes } from './modules/jobs/jobs.routes.js';
 import { createReconciliationsService } from './modules/reconciliations/reconciliations.service.js';
+import { matchesRoutes } from './modules/matches/matches.routes.js';
+import { aliasesRoutes } from './modules/aliases/aliases.routes.js';
 import { reconciliationsRoutes } from './modules/reconciliations/reconciliations.routes.js';
 
 export type AppEnv = Pick<
@@ -122,6 +124,8 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
     ),
   );
   api.use('/reconciliations', reconciliationsRoutes(createReconciliationsService({ matchQueue: queues?.match })));
+  api.use('/matches', matchesRoutes());
+  api.use('/aliases', aliasesRoutes());
   api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize, matchQueue: queues?.match })));
   api.use(notFoundHandler);
   app.use('/api/v1', api);

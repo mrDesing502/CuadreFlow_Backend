@@ -11,12 +11,16 @@ const aliasSchema = new Schema(
     salesSig: { type: String, required: true, maxlength: 120 },
     hits: { type: Number, required: true, default: 0 },
     rejects: { type: Number, required: true, default: 0 },
+    source: { type: String, enum: ['learned', 'manual'], required: true, default: 'learned' },
+    createdBy: { type: Schema.Types.ObjectId },
     fromMatchId: { type: Schema.Types.ObjectId },
     lastUsedAt: { type: Date },
   },
   { timestamps: true, collection: 'aliases' },
 );
 aliasSchema.index({ businessId: 1, bankSig: 1, salesSig: 1 }, { unique: true });
+
+export const ALIAS_SOURCES = ['learned', 'manual'] as const;
 
 export type AliasDoc = InferSchemaType<typeof aliasSchema> & { _id: Types.ObjectId };
 export const AliasModel = model('Alias', aliasSchema);

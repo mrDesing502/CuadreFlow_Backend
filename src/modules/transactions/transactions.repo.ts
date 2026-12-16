@@ -1,5 +1,5 @@
 import mongoose, { type Types } from 'mongoose';
-import { TransactionModel } from './transactions.model.js';
+import { TransactionModel, type TransactionDoc } from './transactions.model.js';
 import { toBuffer } from '../../lib/db/mongo.js';
 
 /** Documento listo para insertar sin hidratar (lean): tipos finales ya calculados. */
@@ -42,6 +42,14 @@ const isDupKeyOnly = (err: unknown): boolean => {
 };
 
 export const transactionsRepo = {
+  /** Transacciones del negocio por ID (lectura; sin hashes). */
+  findByIds(businessId: string, ids: Types.ObjectId[]) {
+    return TransactionModel.find({ businessId: new mongoose.Types.ObjectId(businessId), _id: mongoose.trusted({ $in: ids }) })
+      .select('-contentHash -rowHash -refNums -refSig -refText -counterparty')
+      .lean<TransactionDoc[]>()
+      .exec();
+  },
+
   /**
    * Inserción por lote, `ordered:false` + `lean` (02 §3.1). Los E11000 (fila ya insertada en un
    * intento previo) cuentan como éxito idempotente; cualquier otro error hace fallar el job.
