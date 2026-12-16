@@ -240,7 +240,12 @@ export function generateDemo(opts: GenerateOptions): DemoData {
   };
   const errCount = (t: SeededErrorType) => Math.round(N * cfg.errors[t]);
   const isTransfer = (s: DraftSale) => s.channel === 'transfer';
-  const unpaid = takeRole(errCount('venta_sin_cobro'), (s) => s.day <= lastDay - cfg.lagMax);
+  // Una venta con tarjeta liquidada en lote diario no puede quedar "sin cobro" de forma
+  // identificable: el banco solo muestra el total del lote y saber qué venta faltó exige el
+  // detalle de liquidación del procesador (F3: el motor la vería como lote incompleto).
+  const batchSettled = (s: DraftSale) =>
+    s.channel === 'card' && findProcessor(DEMO_COMMISSIONS, s.processor)?.settlement.mode === 'daily_batch';
+  const unpaid = takeRole(errCount('venta_sin_cobro'), (s) => s.day <= lastDay - cfg.lagMax && !batchSettled(s));
   const altered = takeRole(errCount('monto_alterado'), (s) => isTransfer(s) || s.processor === 'BAC');
   const late = takeRole(errCount('fecha_fuera_de_rango'), isTransfer);
   const partial = takeRole(Math.round(N * cfg.partialPct), (s) => isTransfer(s) && s.amountCents >= 3_000);

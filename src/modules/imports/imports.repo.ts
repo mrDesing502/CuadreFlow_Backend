@@ -99,6 +99,13 @@ export const importsRepo = {
   findFailedNotCleaned(limit = 100) {
     return ImportModel.find({ status: 'failed', cleanedAt: null }).limit(limit).lean<ImportDoc[]>().exec();
   },
+  /** Imports del período (para la foto fija de una conciliación, F3). */
+  listByPeriod(businessId: Types.ObjectId, periodId: Types.ObjectId) {
+    return ImportModel.find({ businessId, periodId }, { _id: 1, source: 1, status: 1, kind: 1 })
+      .sort({ createdAt: 1 })
+      .lean<Pick<ImportDoc, '_id' | 'source' | 'status' | 'kind'>[]>()
+      .exec();
+  },
   isFileInUse(storedName: string) {
     return ImportModel.exists({ storedName, status: mongoose.trusted({ $in: ['queued', 'processing'] }) }).exec();
   },

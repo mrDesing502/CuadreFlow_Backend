@@ -2,9 +2,12 @@ import type { Queue } from 'bullmq';
 import { Errors } from '../../lib/http/errors.js';
 import { importsRepo } from '../imports/imports.repo.js';
 import type { ImportStatus } from '../imports/imports.model.js';
+import type { RunStatus } from '../reconciliations/reconciliations.model.js';
+import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 
 export interface JobsDeps {
   normalizeQueue?: Pick<Queue, 'getJob'>;
+  matchQueue?: Pick<Queue, 'getJob'>;
 }
 
 type JobState = 'waiting' | 'active' | 'completed' | 'failed' | 'delayed';
@@ -13,6 +16,14 @@ const fromImportStatus: Record<ImportStatus, JobState> = {
   queued: 'waiting',
   processing: 'active',
   done: 'completed',
+  failed: 'failed',
+};
+
+const fromRunStatus: Record<RunStatus, JobState> = {
+  queued: 'waiting',
+  running: 'active',
+  done: 'completed',
+  superseded: 'completed',
   failed: 'failed',
 };
 
@@ -26,10 +37,36 @@ const normalizeState = (s: string): JobState => {
  * negocio del usuario; si no, 404). Si Redis ya no tiene el job, el estado sale de Mongo.
  */
 export function createJobsService(deps: JobsDeps) {
+  /** `match-<reconciliationId>-<runId>`: la corrida debe ser del negocio y de esa conciliación. */
+  async function getMatchJob(businessId: string, id: string, reconciliationId: string, runId: string) {
+    const run = await reconciliationsRepo.findRun(businessId, runId);
+    if (!run || run.reconciliationId.toString() !== reconciliationId || run.jobId !== id) throw Errors.notFound('Job no encontrado');
+    const job = deps.matchQueue ? await deps.matchQueue.getJob(id).catch(() => undefined) : undefined;
+    // Mongo es la verdad del final (done/failed); Redis da el progreso mientras corre.
+    const final = run.status === 'done' || run.status === 'failed' || run.status === 'superseded';
+    const state: JobState = job && !final ? normalizeState(await job.getState()) : fromRunStatus[run.status];
+    const progress =
+      job && typeof job.progress === 'object' && job.progress !== null
+        ? (job.progress as Record<string, unknown>)
+        : { phase: run.status, processed: null, total: null };
+    return {
+      id,
+      queue: 'match',
+      state,
+      progress,
+      resourceId: reconciliationId,
+      runId,
+      failedReason: state === 'failed' ? (run.failedReason ?? 'Error al conciliar') : null,
+      attemptsMade: job?.attemptsMade ?? 0,
+      finishedAt: run.finishedAt ?? (job?.finishedOn ? new Date(job.finishedOn) : null),
+    };
+  }
+
   return {
     async get(businessId: string, id: string) {
-      const [queue, resourceId] = id.split('-') as [string, string];
-      // match (F3) y export (F5) aún no tienen recursos: deny-by-default.
+      const [queue, resourceId, runId] = id.split('-') as [string, string, string | undefined];
+      if (queue === 'match') return getMatchJob(businessId, id, resourceId, runId ?? '');
+      // export (F5) aún no tiene recursos: deny-by-default.
       if (queue !== 'normalize') throw Errors.notFound('Job no encontrado');
       const imp = await importsRepo.findById(businessId, resourceId);
       if (!imp || imp.jobId !== id) throw Errors.notFound('Job no encontrado');
