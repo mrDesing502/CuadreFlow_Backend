@@ -21,6 +21,7 @@ npm run dev:worker              # workers (WORKER_QUEUES), salud en 127.0.0.1:94
 | `npm run lint` | eslint (flat config, typescript-eslint strict) |
 | `npm test` | Vitest + supertest + mongodb-memory-server (ReplSet). **Requiere Redis real**: `docker compose up -d redis` |
 | `npm run test:slow` | Prueba de carga de 50k filas (CSV y XLSX) midiendo RSS y tiempo (`test/slow/`) |
+| `npm run demo:generate -- --seed 42 --sales 50000 --difficulty default --period 2026-11 --out <dir>` | Demo determinista (03 §8): `banco.csv`, `ventas.xlsx`, `ground-truth.json` (por defecto en `demo-data/`, ignorado por git) |
 | `npm run db:seed` | Siembra plantillas de sistema (idempotente; el API también lo hace al arrancar) |
 | `npm run build` / `npm start` / `npm run start:worker` | compila a `dist/` y arranca |
 | `npm audit --audit-level=high` | debe salir limpio |
@@ -34,6 +35,8 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 - `src/modules/<m>/` con capas `routes → controller → service → repo → model` (+ `schemas`, `__tests__`). Hoy: `auth`, `users`, `activity`, `templates`, `imports`, `transactions`, `periods` (mínimo), `jobs`.
 - `src/lib/normalize/` normalizador GT puro (fechas → `day`, montos → centavos, referencias → `refText`/`refNums`, hashes). `src/lib/files/` subida (multer + UUID + SHA-256), magic bytes, pre-scan de zip, anti fórmulas.
 - `src/workers/normalize/` (parsers CSV/XLSX por streams + `processor.ts`), `src/workers/maintenance/`; `processors.ts` los cablea (`match`/`export` siguen como esqueletos). `src/engine/`: motor puro (F3).
+- `src/lib/fees/` comisiones POS (modelo de `settings` 03 §6, neto esperado exacto). `src/lib/normalize/rowKey.ts` (`bank:r12` = `source` + `rowNo`).
+- `scripts/demo/` generador demo: `model.ts` (puro), `render.ts` (CSV/xlsx deterministas con yazl), `config.ts` (dificultades y comisiones demo), `generate.ts` (CLI). Tests en `test/demo/`.
 
 ## Convenciones
 - Errores: `throw` de `AppError`/`Errors.*`; el handler responde `{error:{code,message,details,requestId}}` y nunca expone stack.
