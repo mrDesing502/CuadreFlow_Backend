@@ -9,7 +9,7 @@ import { createMatchProcessor } from './match/processor.js';
 
 export interface ProcessorDeps {
   env: Pick<Env, 'UPLOAD_DIR' | 'IMPORT_MAX_ROWS' | 'UPLOAD_ORPHAN_HOURS' | 'IMPORT_STALE_HOURS'>;
-  queues: Pick<Queues, 'normalize'>;
+  queues: Pick<Queues, 'normalize' | 'maintenance'>;
 }
 
 /**
@@ -32,6 +32,7 @@ export function createProcessors(log: Logger, deps: ProcessorDeps): Record<Queue
       log,
       uploadDir: deps.env.UPLOAD_DIR,
       normalizeQueue: deps.queues.normalize,
+      maintenanceQueue: deps.queues.maintenance,
       orphanHours: deps.env.UPLOAD_ORPHAN_HOURS,
       staleHours: deps.env.IMPORT_STALE_HOURS,
     }),
