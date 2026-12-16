@@ -5,6 +5,7 @@ import type { Env, QueueName } from '../config/env.js';
 import { jobPayloadSchemas, type Queues } from '../lib/queue/queues.js';
 import { createNormalizeProcessor } from './normalize/processor.js';
 import { createMaintenanceProcessor } from './maintenance/processor.js';
+import { createMatchProcessor } from './match/processor.js';
 
 export interface ProcessorDeps {
   env: Pick<Env, 'UPLOAD_DIR' | 'IMPORT_MAX_ROWS' | 'UPLOAD_ORPHAN_HOURS' | 'IMPORT_STALE_HOURS'>;
@@ -12,8 +13,8 @@ export interface ProcessorDeps {
 }
 
 /**
- * Procesadores por cola. F1: `normalize` y `maintenance`. `match` (F3) y `export` (F5)
- * siguen como esqueletos que validan el payload y no hacen trabajo.
+ * Procesadores por cola: `normalize` y `maintenance` (F1), `match` (F3). `export` (F5) sigue
+ * como esqueleto que valida el payload y no hace trabajo.
  */
 export function createProcessors(log: Logger, deps: ProcessorDeps): Record<QueueName, Processor> {
   const placeholder =
@@ -25,7 +26,7 @@ export function createProcessors(log: Logger, deps: ProcessorDeps): Record<Queue
     };
   return {
     normalize: createNormalizeProcessor({ log, uploadDir: deps.env.UPLOAD_DIR, maxRows: deps.env.IMPORT_MAX_ROWS }),
-    match: placeholder('match'),
+    match: createMatchProcessor({ log }),
     export: placeholder('export'),
     maintenance: createMaintenanceProcessor({
       log,

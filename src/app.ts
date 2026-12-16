@@ -24,6 +24,8 @@ import { createImportsController } from './modules/imports/imports.controller.js
 import { importsRoutes } from './modules/imports/imports.routes.js';
 import { createJobsService } from './modules/jobs/jobs.service.js';
 import { jobsRoutes } from './modules/jobs/jobs.routes.js';
+import { createReconciliationsService } from './modules/reconciliations/reconciliations.service.js';
+import { reconciliationsRoutes } from './modules/reconciliations/reconciliations.routes.js';
 
 export type AppEnv = Pick<
   Env,
@@ -44,7 +46,7 @@ export interface AppDeps {
   logger: Logger;
   redis: Redis;
   /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
-  queues?: Pick<Queues, 'normalize'>;
+  queues?: Pick<Queues, 'normalize' | 'match'>;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
@@ -119,7 +121,8 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
       singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
     ),
   );
-  api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize })));
+  api.use('/reconciliations', reconciliationsRoutes(createReconciliationsService({ matchQueue: queues?.match })));
+  api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize, matchQueue: queues?.match })));
   api.use(notFoundHandler);
   app.use('/api/v1', api);
 

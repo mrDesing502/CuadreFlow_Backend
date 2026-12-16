@@ -19,7 +19,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:slow": "RUN_SLOW=1 vitest run test/slow",
-    "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts"
+    "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
+    "demo:generate": "tsx scripts/demo/generate.ts",
+    "accuracy": "tsx scripts/accuracy/accuracy.ts",
+    "bench": "tsx scripts/bench/bench.ts"
   },
   "dependencies": {
     "argon2": "^0.45.3",
