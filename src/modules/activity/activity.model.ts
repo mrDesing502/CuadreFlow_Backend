@@ -6,6 +6,8 @@ export const ACTIVITY_ACTIONS = [
   'auth.logout',
   'match.confirm',
   'match.reject',
+  'match.rematch',
+  'match.manual',
   'period.close',
   'period.reopen',
 ] as const;
