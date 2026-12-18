@@ -5,10 +5,11 @@ import { activityService } from '../activity/activity.service.js';
 import { jobIds } from '../../lib/queue/queues.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 import { RunModel } from '../reconciliations/reconciliations.model.js';
+import { reopenPeriod } from './periods.reopen.js';
 import { periodCounters } from './periods.counters.js';
 import type { PeriodDoc } from './periods.model.js';
 import { periodsRepo } from './periods.repo.js';
-import { cursorSchema, type ClosePeriodBody, type CreatePeriodBody, type ListPeriodsQuery } from './periods.schemas.js';
+import { cursorSchema, type ClosePeriodBody, type CreatePeriodBody, type ListPeriodsQuery, type ReopenPeriodBody } from './periods.schemas.js';
 
 type Carry = { importIds?: unknown[]; count?: number; toPeriodId?: unknown; fromPeriodId?: unknown };
 const carry = (c: Carry, peer: 'toPeriodId' | 'fromPeriodId') => ({
@@ -26,6 +27,7 @@ export function toPublicPeriod(p: PeriodDoc) {
     status: p.status,
     version: p.version,
     ...(p.closedAt ? { closedAt: p.closedAt } : {}),
+    ...(p.reopenedAt ? { reopenedAt: p.reopenedAt, reopenReason: p.reopenReason ?? null } : {}),
     ...(p.carryover ? { carryover: carry(p.carryover as Carry, 'toPeriodId') } : {}),
     ...(p.carriedIn ? { carriedIn: carry(p.carriedIn as Carry, 'fromPeriodId') } : {}),
   };
@@ -75,6 +77,21 @@ export interface PeriodsCloseDeps {
 /** POST /periods/:id/close (02 §4.3): valida, hace el fence open→closing y encola el cierre. */
 export function createPeriodsCloseService(deps: PeriodsCloseDeps) {
   return {
+    /** POST /periods/:id/reopen (02 §4.3): ver `periods.reopen.ts`. */
+    async reopen(actor: { businessId: string; userId: string; requestId?: string }, id: string, body: ReopenPeriodBody) {
+      const period = await reopenPeriod(actor, id, body);
+      await activityService.record({
+        businessId: actor.businessId,
+        userId: actor.userId,
+        action: 'period.reopen',
+        entityType: 'period',
+        entityId: id,
+        reason: body.reason,
+        ...(actor.requestId ? { requestId: actor.requestId } : {}),
+      });
+      return toPublicPeriod(period);
+    },
+
     async close(actor: { businessId: string; userId: string; requestId?: string }, id: string, body: ClosePeriodBody) {
       const queue = deps.maintenanceQueue;
       if (!queue) throw Errors.serviceUnavailable();

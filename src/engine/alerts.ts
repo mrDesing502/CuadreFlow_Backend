@@ -35,6 +35,7 @@ export function makeAlert(
     message: string;
     params?: Record<string, string | number | boolean>;
     matchKey?: string;
+    carried?: boolean;
   },
 ): EngineAlert {
   ctx.stats.alertsByType[a.type]++;
@@ -48,6 +49,7 @@ export function makeAlert(
     reason: { code: a.code, message: a.message, params: a.params ?? {} },
   };
   if (a.matchKey) out.matchKey = a.matchKey;
+  if (a.carried) out.carried = true;
   return out;
 }
 
@@ -68,7 +70,8 @@ export function leftoverAlerts(ctx: EngineContext): EngineAlert[] {
       ctx.stats.ignoredCharges++;
       continue;
     }
-    if (b.outOfPeriod || b.day < ctx.period.startDay || b.day >= ctx.period.endDay) {
+    // Lo arrastrado nace en el mes anterior a propósito: nunca cuenta como fuera de período.
+    if (!b.carried && (b.outOfPeriod || b.day < ctx.period.startDay || b.day >= ctx.period.endDay)) {
       ctx.stats.outOfPeriodUnmatched++;
       continue;
     }
@@ -82,6 +85,7 @@ export function leftoverAlerts(ctx: EngineContext): EngineAlert[] {
         code: 'NO_SALE_MATCH',
         message: `Abono de ${formatQ(b.amountCents)} del ${formatDay(b.day)} (${refLabel(b)}) sin venta registrada en ±${w} días hábiles`,
         params: { windowDays: w },
+        carried: b.carried === true,
       }),
     );
   }
@@ -103,6 +107,7 @@ export function leftoverAlerts(ctx: EngineContext): EngineAlert[] {
           ? `Venta por ${formatQ(s.amountCents)} del ${formatDay(s.day)}: su plazo de acreditación (${lagMax} días hábiles) termina después del cierre; pasa al período siguiente`
           : `Venta por ${formatQ(s.amountCents)} del ${formatDay(s.day)} sin acreditación en el banco`,
         params: { lagMaxDays: lagMax },
+        carried: s.carried === true,
       }),
     );
   }

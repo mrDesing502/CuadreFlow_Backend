@@ -47,6 +47,8 @@ export async function periodCounters(businessId: string, periodId: Types.ObjectI
       activeRunId: runId ? runId.toString() : null,
       activeRunStatus: activeRun?.status ?? null,
       runInProgress: Boolean(inProgress),
+      stale: rec.stale ?? false,
+      staleReason: rec.staleReason ?? null,
     },
     alerts: toMap(alertRows),
     matches: toMap(matchRows),

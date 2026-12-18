@@ -32,6 +32,8 @@ export interface EngineTx {
   /** Duplicado de otra fila (P0): id del original o '' si no se conoce. `undefined` = no es duplicado. */
   dupOf?: string;
   outOfPeriod?: boolean;
+  /** Pendiente arrastrado del período anterior (`carriedFromTxId`): su `day` anterior al inicio es esperado. */
+  carried?: boolean;
 }
 
 /** Alias aprendido (03 §4.3): firma de texto del banco ↔ firma de texto de ventas. */
@@ -135,6 +137,8 @@ export interface EngineAlert {
   txIds: string[];
   day: number;
   reason: { code: string; message: string; params: Record<string, string | number | boolean> };
+  /** La alerta es de una transacción arrastrada del período anterior. */
+  carried?: boolean;
   /** `key` del match sugerido que acompaña a la alerta (monto_alterado / fecha_fuera_de_rango). */
   matchKey?: string;
 }

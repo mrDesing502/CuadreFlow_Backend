@@ -72,6 +72,7 @@ export async function writeStage(
       reason: a.reason,
       status: ctx.dismissedAlertKeys.has(alertKey.toString('hex')) ? 'dismissed' : 'open',
       version: 0,
+      ...(a.carried ? { carried: true } : {}),
     };
     const mId = a.matchKey ? idByKey.get(a.matchKey) : undefined;
     if (mId) doc.matchId = mId;

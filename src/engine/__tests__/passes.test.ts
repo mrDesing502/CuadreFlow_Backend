@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { expectedNet, findFee, type CommissionSettings } from '../../lib/fees/commissions.js';
+import { ymdToDay } from '../../lib/normalize/dates.js';
 import type { EngineTx } from '../types.js';
 import { D, run, tx } from './helpers.js';
 
@@ -271,5 +272,36 @@ describe('propiedades globales', () => {
     expect(run([b], [s]).matches).toHaveLength(0);
     const r = run([b], [s], {}, { aliases: [{ bankSig: b.refSig, salesSig: s.refSig }] });
     expect(r.find(b.id)?.breakdown.reference.s).toBe(0.95);
+  });
+});
+
+describe('transacciones arrastradas (F4 4.2c)', () => {
+  it('un abono arrastrado del mes anterior sin pareja alerta pago_no_reportado con carried y no cuenta fuera de período', () => {
+    const prev = ymdToDay(2026, 10, 29) ?? 0;
+    const carried = tx('bank', prev, 50_000, 'DEP 777111', { carried: true });
+    const stray = tx('bank', prev, 40_000, 'DEP 888222', { outOfPeriod: true });
+    const r = run([carried, stray], []);
+    expect(r.stats.outOfPeriodUnmatched).toBe(1);
+    const a = r.alerts.filter((x) => x.type === 'pago_no_reportado');
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ txIds: [carried.id], carried: true });
+  });
+
+  it('una venta arrastrada sin cobro alerta venta_sin_cobro con carried; una normal no lleva el flag', () => {
+    const prev = ymdToDay(2026, 10, 20) ?? 0;
+    const old = tx('sales', prev, 30_000, 'TRF 123456', { carried: true });
+    const fresh = tx('sales', D(3), 20_000, 'TRF 654321');
+    const r = run([], [old, fresh]);
+    const byTx = new Map(r.alerts.map((x) => [x.txIds[0], x]));
+    expect(byTx.get(old.id)).toMatchObject({ type: 'venta_sin_cobro', carried: true });
+    expect(byTx.get(fresh.id)?.carried).toBeUndefined();
+  });
+
+  it('una venta arrastrada se empareja con el cobro del mes nuevo', () => {
+    const sale = tx('sales', ymdToDay(2026, 10, 30) ?? 0, 12_345, 'TRF 424242', { carried: true });
+    const bank = tx('bank', D(3), 12_345, 'TRF 424242');
+    const r = run([bank], [sale]);
+    expect(r.find(sale.id)).toBeDefined();
+    expect(r.alerts).toHaveLength(0);
   });
 });
