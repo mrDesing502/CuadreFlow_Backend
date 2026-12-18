@@ -123,6 +123,8 @@ export function createReconciliationsService(deps: ReconciliationsDeps) {
         id: rec._id.toString(),
         periodId: rec.periodId.toString(),
         activeRunId: rec.activeRunId?.toString() ?? null,
+        stale: rec.stale ?? false,
+        staleReason: rec.staleReason ?? null,
         activeRun: toPublicRun(active),
         latestRun: toPublicRun(latest),
         runTtlDays: RUN_TTL_MS / 86_400_000,

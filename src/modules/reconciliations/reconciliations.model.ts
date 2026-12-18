@@ -15,6 +15,9 @@ const reconciliationSchema = new Schema(
     activeRunId: { type: Schema.Types.ObjectId, default: null },
     lastRunNo: { type: Number, required: true, default: 0 },
     version: { type: Number, required: true, default: 1 },
+    /** F4 (reapertura): sus datos cambiaron (p. ej. se borró el arrastre) y hace falta un rerun. Lo limpia la publicación de una corrida. */
+    stale: { type: Boolean, default: false },
+    staleReason: { type: String, maxlength: 200 },
   },
   { timestamps: true, collection: 'reconciliations' },
 );

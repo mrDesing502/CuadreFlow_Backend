@@ -26,6 +26,7 @@ const PROJECTION = {
   contentHash: 1,
   dup: 1,
   outOfPeriod: 1,
+  carriedFromTxId: 1,
 } as const;
 
 interface TxRow {
@@ -46,6 +47,7 @@ interface TxRow {
   contentHash?: unknown;
   dup?: { inFile?: boolean; ofTxId?: Types.ObjectId };
   outOfPeriod?: boolean;
+  carriedFromTxId?: Types.ObjectId;
 }
 
 export interface LoadedTxs {
@@ -102,6 +104,7 @@ export async function loadTransactions(businessId: Types.ObjectId, importIds: re
       refSig: r.refSig ?? '',
       outOfPeriod: r.outOfPeriod === true,
     };
+    if (r.carriedFromTxId) tx.carried = true;
     if (r.dup?.ofTxId) tx.dupOf = r.dup.ofTxId.toString();
     else if (r.dup?.inFile) {
       const h = toBuffer(r.contentHash)?.toString('base64');

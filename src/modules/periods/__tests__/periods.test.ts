@@ -150,7 +150,7 @@ describe('GET /periods/:id', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.counters).toEqual({
       imports: { bank: { done: 1, failed: 1 }, sales: { done: 1 } },
-      reconciliation: { id: recId.toString(), activeRunId: done._id.toString(), activeRunStatus: 'done', runInProgress: true },
+      reconciliation: { id: recId.toString(), activeRunId: done._id.toString(), activeRunStatus: 'done', runInProgress: true, stale: false, staleReason: null },
       alerts: { pago_no_reportado: 2, venta_sin_cobro: 1 },
       matches: { auto: 2, suggested: 1 },
     });

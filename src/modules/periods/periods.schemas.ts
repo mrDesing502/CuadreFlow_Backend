@@ -19,3 +19,6 @@ export const cursorSchema = z.object({ k: periodKey }).strict();
 
 export const closePeriodBody = z.object({ version: z.number().int().min(1) }).strict();
 export type ClosePeriodBody = z.infer<typeof closePeriodBody>;
+
+export const reopenPeriodBody = z.object({ version: z.number().int().min(0), reason: z.string().trim().min(10).max(500) }).strict();
+export type ReopenPeriodBody = z.infer<typeof reopenPeriodBody>;

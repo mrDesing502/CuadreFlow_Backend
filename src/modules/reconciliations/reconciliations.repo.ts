@@ -105,7 +105,7 @@ export const reconciliationsRepo = {
         .session(session)
         .exec();
       if (done.matchedCount !== 1) throw new Error('la corrida ya no está en curso');
-      await ReconciliationModel.updateOne({ _id: run.reconciliationId }, { $set: { activeRunId: run._id }, $inc: { version: 1 } })
+      await ReconciliationModel.updateOne({ _id: run.reconciliationId }, { $set: { activeRunId: run._id, stale: false }, $unset: { staleReason: 1 }, $inc: { version: 1 } })
         .session(session)
         .exec();
       if (previous) {
