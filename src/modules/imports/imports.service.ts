@@ -1,0 +1,215 @@
+import { Types } from 'mongoose';
+import { toBuffer } from '../../lib/db/mongo.js';
+import type { Queue } from 'bullmq';
+import { DataError } from '../../lib/files/errors.js';
+import { sniffFile } from '../../lib/files/sniff.js';
+import { prescanXlsx } from '../../lib/files/zipScan.js';
+import type { UploadedFile } from '../../lib/files/storage.js';
+import { declaredFileType } from '../../lib/files/upload.js';
+import { AppError, Errors } from '../../lib/http/errors.js';
+import { dayToIso, suggestDateOrder } from '../../lib/normalize/dates.js';
+import { headerFingerprint, sanitizeFileName } from '../../lib/normalize/text.js';
+import { jobIds } from '../../lib/queue/queues.js';
+import { resolveColumns } from '../../workers/normalize/parsers/applyTemplate.js';
+import { cellToText, isEmptyRow, type Cell } from '../../workers/normalize/parsers/types.js';
+import { openRows } from '../../workers/normalize/rows.js';
+import { periodsRepo } from '../periods/periods.repo.js';
+import type { TemplateDoc } from '../templates/templates.model.js';
+import { templatesRepo } from '../templates/templates.repo.js';
+import { toSnapshot } from '../templates/templates.service.js';
+import type { ImportDoc } from './imports.model.js';
+import { importsRepo } from './imports.repo.js';
+import type { CreateImportBody, PreviewQuery } from './imports.schemas.js';
+
+export interface ImportsDeps {
+  normalizeQueue?: Pick<Queue, 'add'>;
+}
+
+interface Actor {
+  userId: string;
+  businessId: string;
+}
+
+const PREVIEW_ROWS = 20;
+const PREVIEW_SCAN_ROWS = 80;
+
+/** Error de datos del archivo → HTTP. */
+function toHttp(err: unknown): never {
+  if (err instanceof DataError) {
+    if (err.code === 'TEMPLATE_MISMATCH') throw Errors.templateMismatch([{ message: err.message }]);
+    throw Errors.unsupportedFile(err.message);
+  }
+  throw err;
+}
+
+/** Magic bytes + pre-scan de zip: la extensión declarada debe coincidir con el contenido. */
+async function inspectUpload(file: UploadedFile): Promise<'csv' | 'xlsx'> {
+  const declared = declaredFileType(file.originalname);
+  if (!declared) throw Errors.unsupportedFile();
+  try {
+    const s = await sniffFile(file.path, declared);
+    if (s.type === 'xlsx') await prescanXlsx(file.path);
+    return s.type;
+  } catch (err) {
+    return toHttp(err);
+  }
+}
+
+const previewCell = (c: Cell | undefined): string =>
+  c !== undefined && typeof c === 'object' ? dayToIso(Math.floor(c.serial) - 25569) : cellToText(c);
+
+export function toPublicImport(i: ImportDoc) {
+  return {
+    id: i._id.toString(),
+    periodId: i.periodId.toString(),
+    kind: i.kind,
+    source: i.source,
+    templateId: i.templateId?.toString() ?? null,
+    fileName: i.fileName ?? null,
+    fileType: i.fileType ?? null,
+    sizeBytes: i.sizeBytes ?? null,
+    status: i.status,
+    jobId: i.jobId ?? null,
+    stats: i.stats,
+    errors: (i.errorsSample ?? []).map((e) => ({ row: e.row, code: e.code, message: e.message })),
+    dateRange: i.dateRange ?? null,
+    currencies: i.currencies ?? [],
+    failedReason: i.failedReason ?? null,
+    durationMs: i.durationMs ?? null,
+    createdAt: i.createdAt,
+    finishedAt: i.finishedAt ?? null,
+  };
+}
+
+export function createImportsService(deps: ImportsDeps) {
+  return {
+    /** POST /imports: valida, registra el import (índice único = archivo duplicado) y encola. */
+    async create(actor: Actor, file: UploadedFile, body: CreateImportBody, requestId?: string) {
+      const queue = deps.normalizeQueue;
+      if (!queue) throw Errors.serviceUnavailable();
+      const tpl = await templatesRepo.findVisibleById(actor.businessId, body.templateId);
+      if (!tpl) throw Errors.notFound('Plantilla no encontrada');
+      if (tpl.source !== body.source) {
+        throw Errors.validation([{ path: 'templateId', message: 'La plantilla es de otro origen' }]);
+      }
+      const type = await inspectUpload(file);
+      if (type !== tpl.fileType) {
+        throw Errors.templateMismatch([{ path: 'templateId', message: `La plantilla es para archivos ${tpl.fileType}` }]);
+      }
+      const period = body.periodId
+        ? await periodsRepo.findById(actor.businessId, body.periodId)
+        : await periodsRepo.ensureByKey(actor.businessId, body.periodKey ?? '');
+      if (!period) throw Errors.notFound('Período no encontrado');
+      if (period.status !== 'open') throw Errors.periodClosed();
+
+      const businessId = new Types.ObjectId(actor.businessId);
+      const fileHash = Buffer.from(file.sha256, 'hex').subarray(0, 16);
+      const importId = new Types.ObjectId();
+      const jobId = jobIds.normalize({ importId: importId.toString() });
+      try {
+        await importsRepo.create({
+          _id: importId,
+          businessId,
+          periodId: period._id,
+          kind: 'file',
+          source: body.source,
+          templateId: tpl._id,
+          templateSnapshot: toSnapshot(tpl),
+          fileName: sanitizeFileName(file.originalname),
+          fileType: type,
+          storedName: file.filename,
+          fileHash,
+          sizeBytes: file.size,
+          status: 'queued',
+          jobId,
+          createdBy: new Types.ObjectId(actor.userId),
+        } as Partial<ImportDoc>);
+      } catch (err) {
+        if ((err as { code?: number }).code === 11000) {
+          const existing = await importsRepo.findActiveByHash(businessId, fileHash);
+          throw Errors.duplicateFile(existing?._id.toString() ?? '');
+        }
+        throw err;
+      }
+      try {
+        await queue.add('normalize', { importId: importId.toString(), ...(requestId ? { requestId } : {}) }, { jobId });
+      } catch {
+        // Sin Redis no hay job: el import queda `failed` (libera el índice de duplicados).
+        await importsRepo.markFailed(importId, 'No se pudo encolar el procesamiento');
+        throw Errors.serviceUnavailable();
+      }
+      return { importId: importId.toString(), jobId };
+    },
+
+    /**
+     * POST /imports/preview: encabezados, 20 filas de muestra, plantilla detectada y problemas de
+     * mapeo. Lee solo las primeras filas por stream; el archivo se borra siempre (controller).
+     */
+    async preview(actor: Actor, file: UploadedFile, q: PreviewQuery) {
+      const type = await inspectUpload(file);
+      let candidates: TemplateDoc[];
+      if (q.templateId) {
+        const t = await templatesRepo.findVisibleById(actor.businessId, q.templateId);
+        if (!t) throw Errors.notFound('Plantilla no encontrada');
+        if (t.fileType !== type) {
+          throw Errors.templateMismatch([{ path: 'templateId', message: `La plantilla es para archivos ${t.fileType}` }]);
+        }
+        candidates = [t];
+      } else {
+        candidates = await templatesRepo.listVisible(actor.businessId, { fileType: type });
+      }
+
+      const rows: Cell[][] = [];
+      try {
+        const only = q.templateId && candidates[0] ? toSnapshot(candidates[0]) : undefined;
+        const it = await openRows(file.path, {
+          fileType: type,
+          sheet: only?.sheet ?? null,
+          parse: only?.parse ?? { dateFormat: 'dd/MM/yyyy', decimalSep: '.', thousandsSep: ',', signMode: 'signed' },
+        });
+        for await (const r of it) {
+          if (isEmptyRow(r.cells)) continue;
+          rows.push(r.cells);
+          if (rows.length >= PREVIEW_SCAN_ROWS) break;
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        return toHttp(err);
+      }
+
+      // Autodetección: huella de los encabezados en la fila que indica cada plantilla.
+      let chosen: TemplateDoc | undefined = q.templateId ? candidates[0] : undefined;
+      if (!chosen) {
+        chosen = candidates.find((t) => {
+          const header = rows[t.headerRow];
+          if (!t.headerFingerprint || !header) return false;
+          const fp = toBuffer(t.headerFingerprint);
+          return fp !== null && headerFingerprint(header.map(cellToText)).equals(fp);
+        });
+      }
+      const headerIdx = chosen?.headerRow ?? 0;
+      const header = rows[headerIdx] ?? [];
+      const sample = rows.slice(headerIdx + 1, headerIdx + 1 + PREVIEW_ROWS);
+      const issues = chosen ? resolveColumns(toSnapshot(chosen), header).issues : [];
+      const dateCol = chosen ? resolveColumns(toSnapshot(chosen), header).columns.date : undefined;
+      const dateSamples = dateCol === undefined ? [] : rows.slice(headerIdx + 1).map((r) => cellToText(r[dateCol]));
+      return {
+        fileType: type,
+        headers: header.map(cellToText),
+        sampleRows: sample.map((r) => r.map(previewCell)),
+        detectedTemplateId: q.templateId ? null : (chosen?._id.toString() ?? null),
+        templateId: chosen?._id.toString() ?? null,
+        mappingIssues: issues,
+        suggestedDateFormat: suggestDateOrder(dateSamples),
+      };
+    },
+
+    async get(actor: Actor, id: string) {
+      const imp = await importsRepo.findById(actor.businessId, id);
+      if (!imp) throw Errors.notFound('Import no encontrado');
+      return toPublicImport(imp);
+    },
+  };
+}
+
+export type ImportsService = ReturnType<typeof createImportsService>;

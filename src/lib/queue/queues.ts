@@ -13,7 +13,12 @@ export const jobPayloadSchemas = {
     .object({ reconciliationId: objectId, runId: objectId, requestId: z.string().optional() })
     .strict(),
   export: z.object({ exportId: objectId, requestId: z.string().optional() }).strict(),
-  maintenance: z.object({}).strict(),
+  /** `{}` = barrido horario; `closePeriod` = cierre de período (F4, 02 §4.3). */
+  maintenance: z.union([
+    z.object({}).strict(),
+    z.object({ task: z.literal('purgeRetention') }).strict(),
+    z.object({ task: z.literal('closePeriod'), periodId: objectId, requestId: z.string().optional() }).strict(),
+  ]),
 } satisfies Record<QueueName, z.ZodType>;
 
 export type JobPayload<Q extends QueueName> = z.infer<(typeof jobPayloadSchemas)[Q]>;
@@ -31,11 +36,15 @@ export const defaultJobOptions: Record<QueueName, DefaultJobOptions> = {
   maintenance: { attempts: 1, ...retention },
 };
 
-/** jobId determinista: BullMQ rechaza duplicados (doble clic, reintentos del cliente). */
+/**
+ * jobId determinista: BullMQ rechaza duplicados (doble clic, reintentos del cliente).
+ * Separador `-` y no `:` (01 §2.2): BullMQ ≥5 lanza "Custom Id cannot contain :".
+ */
 export const jobIds = {
-  normalize: (p: JobPayload<'normalize'>) => `normalize:${p.importId}`,
-  match: (p: JobPayload<'match'>) => `match:${p.reconciliationId}:${p.runId}`,
-  export: (p: JobPayload<'export'>) => `export:${p.exportId}`,
+  normalize: (p: JobPayload<'normalize'>) => `normalize-${p.importId}`,
+  match: (p: JobPayload<'match'>) => `match-${p.reconciliationId}-${p.runId}`,
+  export: (p: JobPayload<'export'>) => `export-${p.exportId}`,
+  closePeriod: (periodId: string, version: number) => `close-${periodId}-v${version}`,
 };
 
 export type Queues = Record<QueueName, Queue>;

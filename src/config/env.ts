@@ -87,6 +87,24 @@ const envSchema = z
     NORMALIZE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
     MATCH_CONCURRENCY: z.coerce.number().int().min(1).default(1),
     EXPORT_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+    // --- Exportación (F5) ---
+    /** Directorio de archivos exportados compartido API ↔ workers (0700). En producción, fuera del repo. */
+    EXPORT_DIR: z.string().min(1).default('./var/exports'),
+    /** Horas de vigencia de un export `done` antes de caducar (410). */
+    EXPORT_TTL_HOURS: z.coerce.number().int().min(1).default(1),
+    // --- Ingesta (F1; 01 §2.4 y 04 requisitos 6 y 7) ---
+    /** Directorio temporal compartido API ↔ workers. Se crea con permisos 0700. En producción, fuera del repo. */
+    UPLOAD_DIR: z.string().min(1).default('./var/uploads'),
+    /** Tamaño máximo del archivo subido (04: 20 MB; se toma el valor más conservador entre 01 y 04). */
+    MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(100).default(20),
+    /** Subidas por usuario y hora (04, requisito 9). */
+    UPLOAD_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+    /** Tope duro de filas por archivo (04: 200k). */
+    IMPORT_MAX_ROWS: z.coerce.number().int().min(1).max(1_000_000).default(200_000),
+    /** Archivos crudos sin import activo más viejos que esto se borran en `maintenance`. */
+    UPLOAD_ORPHAN_HOURS: z.coerce.number().int().min(1).default(2),
+    /** Imports en queued/processing más viejos que esto sin job vivo se marcan `failed`. */
+    IMPORT_STALE_HOURS: z.coerce.number().int().min(1).default(24),
   })
   .superRefine((e, ctx) => {
     // En test, mongodb-memory-server no usa auth; fuera de test los secretos son obligatorios.

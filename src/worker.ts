@@ -7,6 +7,7 @@ import { createRedis, pingRedis } from './lib/queue/redis.js';
 import { closeQueues, createQueues } from './lib/queue/queues.js';
 import { createShutdown } from './lib/shutdown.js';
 import { createProcessors } from './workers/processors.js';
+import { ensureUploadDir } from './lib/files/storage.js';
 
 /** Entrypoint de workers: WORKER_QUEUES=normalize,match,export,maintenance (01 §2). */
 const env = loadEnv();
@@ -16,7 +17,10 @@ shutdown.listen();
 
 await connectMongo(env.MONGO_URI, logger);
 const connection = createRedis(env.REDIS_URL, { forBullmq: true });
-const processors = createProcessors(logger);
+await ensureUploadDir(env.UPLOAD_DIR);
+await ensureUploadDir(env.EXPORT_DIR);
+const queues = createQueues(connection);
+const processors = createProcessors(logger, { env, queues });
 
 const concurrency: Record<QueueName, number> = {
   normalize: env.NORMALIZE_CONCURRENCY,
@@ -38,10 +42,11 @@ const workers = env.WORKER_QUEUES.map((name) => {
   return w;
 });
 
-const queues = createQueues(connection);
 if (env.WORKER_QUEUES.includes('maintenance')) {
   // Repetible cada hora (01 §2.1); upsert evita duplicar el scheduler entre reinicios.
   await queues.maintenance.upsertJobScheduler('maintenance-hourly', { every: 3_600_000 }, { name: 'sweep', data: {} });
+  // Purga diaria por retención (02 §5.1, F4 4.3b).
+  await queues.maintenance.upsertJobScheduler('maintenance-purge-daily', { every: 86_400_000 }, { name: 'purge', data: { task: 'purgeRetention' } });
 }
 logger.info('workers iniciados');
 

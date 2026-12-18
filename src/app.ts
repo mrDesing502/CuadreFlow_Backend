@@ -16,6 +16,23 @@ import { requireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthController } from './modules/auth/auth.controller.js';
 import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
+import type { Queues } from './lib/queue/queues.js';
+import { singleFileUpload } from './lib/files/upload.js';
+import { templatesRoutes } from './modules/templates/templates.routes.js';
+import { createImportsService } from './modules/imports/imports.service.js';
+import { createImportsController } from './modules/imports/imports.controller.js';
+import { importsRoutes } from './modules/imports/imports.routes.js';
+import { createJobsService } from './modules/jobs/jobs.service.js';
+import { jobsRoutes } from './modules/jobs/jobs.routes.js';
+import { createReconciliationsService } from './modules/reconciliations/reconciliations.service.js';
+import { matchesRoutes } from './modules/matches/matches.routes.js';
+import { periodsRoutes } from './modules/periods/periods.routes.js';
+import { createPeriodsCloseService } from './modules/periods/periods.service.js';
+import { aliasesRoutes } from './modules/aliases/aliases.routes.js';
+import { settingsRoutes } from './modules/settings/settings.routes.js';
+import { exportsRoutes, reconciliationExportsRoutes } from './modules/exports/exports.routes.js';
+import { createExportsService } from './modules/exports/exports.service.js';
+import { reconciliationsRoutes } from './modules/reconciliations/reconciliations.routes.js';
 
 export type AppEnv = Pick<
   Env,
@@ -26,18 +43,24 @@ export type AppEnv = Pick<
   | 'RATE_LIMIT_WINDOW_MS'
   | 'RATE_LIMIT_MAX'
   | 'LOGIN_RATE_LIMIT_MAX'
+  | 'UPLOAD_DIR'
+  | 'EXPORT_DIR'
+  | 'MAX_UPLOAD_MB'
+  | 'UPLOAD_RATE_LIMIT_MAX'
 >;
 
 export interface AppDeps {
   env: AppEnv;
   logger: Logger;
   redis: Redis;
+  /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
+  queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance' | 'export'>;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
 
 /** Express sin listen (testeable con supertest). */
-export function createApp({ env, logger, redis, isShuttingDown = () => false }: AppDeps): Express {
+export function createApp({ env, logger, redis, queues, isShuttingDown = () => false }: AppDeps): Express {
   const app = express();
 
   app.disable('x-powered-by');
@@ -90,6 +113,32 @@ export function createApp({ env, logger, redis, isShuttingDown = () => false }: 
   // Deny-by-default: todo lo que sigue (incluidas rutas inexistentes) exige sesión.
   api.use(requireAuth(sessions));
   api.use('/auth', authPrivateRoutes(authCtrl));
+  api.use('/templates', templatesRoutes());
+  api.use(
+    '/imports',
+    importsRoutes(
+      createImportsController(createImportsService({ normalizeQueue: queues?.normalize })),
+      // Subidas: por usuario y hora (04, requisito 9).
+      redisRateLimit({
+        redis,
+        prefix: 'upload',
+        windowMs: 3_600_000,
+        limit: env.UPLOAD_RATE_LIMIT_MAX,
+        keyGenerator: (req) => `u:${req.auth?.userId ?? 'anon'}`,
+      }),
+      singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
+    ),
+  );
+  const exportsService = createExportsService({ exportQueue: queues?.export, exportDir: env.EXPORT_DIR });
+  // Antes que /reconciliations/:id para que `/:id/exports` no se pierda en otro router.
+  api.use('/reconciliations', reconciliationExportsRoutes(exportsService));
+  api.use('/exports', exportsRoutes(exportsService));
+  api.use('/reconciliations', reconciliationsRoutes(createReconciliationsService({ matchQueue: queues?.match })));
+  api.use('/matches', matchesRoutes());
+  api.use('/aliases', aliasesRoutes());
+  api.use('/settings', settingsRoutes());
+  api.use('/periods', periodsRoutes(createPeriodsCloseService({ maintenanceQueue: queues?.maintenance })));
+  api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize, matchQueue: queues?.match, maintenanceQueue: queues?.maintenance, exportQueue: queues?.export })));
   api.use(notFoundHandler);
   app.use('/api/v1', api);
 

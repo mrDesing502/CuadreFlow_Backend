@@ -6,6 +6,8 @@ import { createRedis } from './lib/queue/redis.js';
 import { closeQueues, createQueues } from './lib/queue/queues.js';
 import { createShutdown } from './lib/shutdown.js';
 import { createApp } from './app.js';
+import { ensureUploadDir } from './lib/files/storage.js';
+import { seedSystemTemplates } from './modules/templates/templates.seeds.js';
 
 const env = loadEnv();
 const logger = createLogger(env, { proc: 'api' });
@@ -15,12 +17,14 @@ shutdown.listen();
 let shuttingDown = false;
 
 await connectMongo(env.MONGO_URI, logger);
+await ensureUploadDir(env.UPLOAD_DIR);
+await ensureUploadDir(env.EXPORT_DIR);
+await seedSystemTemplates();
 const redis = createRedis(env.REDIS_URL);
 const bullConnection = createRedis(env.REDIS_URL, { forBullmq: true });
-// Las colas se inyectarán en los módulos de F1+ (imports, reconciliations, exports).
 const queues = createQueues(bullConnection);
 
-const app = createApp({ env, logger, redis, isShuttingDown: () => shuttingDown });
+const app = createApp({ env, logger, redis, queues, isShuttingDown: () => shuttingDown });
 const server = createServer(app);
 server.listen(env.PORT, () => logger.info({ port: env.PORT }, 'API escuchando'));
 
