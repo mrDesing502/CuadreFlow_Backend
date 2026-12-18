@@ -92,3 +92,22 @@ export const engineOverridesSchema = z
     commissions: sh.commissions.partial().optional(),
   })
   .strict();
+
+const retentionSchema = z.object({ months: z.number().int().min(1).max(120) }).strict();
+
+/** Coherencia entre campos del motor (los rangos individuales ya los valida `engineSettingsSchema`). */
+const matchingBody = engineSettingsSchema.superRefine((m, ctx) => {
+  const bad = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+  if (m.thresholds.suggested > m.thresholds.auto) bad(['thresholds', 'suggested'], 'suggested debe ser <= auto');
+  const s = m.severity;
+  if (s.mediumFromCents > s.highFromCents) bad(['severity', 'mediumFromCents'], 'mediumFromCents debe ser <= highFromCents');
+  if (s.highFromCents > s.criticalFromCents) bad(['severity', 'highFromCents'], 'highFromCents debe ser <= criticalFromCents');
+  const f = m.commissions.feeInferenceRange;
+  if (f.minPct > f.maxPct) bad(['commissions', 'feeInferenceRange', 'minPct'], 'minPct debe ser <= maxPct');
+  if (m.window.lagMin > 0 || m.window.lagMaxDays < 0) bad(['window'], 'lagMin debe ser <= 0 <= lagMaxDays');
+});
+
+export const updateSettingsBody = z
+  .object({ matching: matchingBody, retention: retentionSchema, version: z.number().int().min(1) })
+  .strict();
+export type UpdateSettingsBody = z.infer<typeof updateSettingsBody>;

@@ -4,6 +4,7 @@ import type { Processor, Queue } from 'bullmq';
 import type { Logger } from 'pino';
 import { removeFileQuietly } from '../../lib/files/storage.js';
 import { closePeriod } from '../../modules/periods/periods.close.js';
+import { purgeRetention } from '../../modules/periods/periods.purge.js';
 import { periodsRepo } from '../../modules/periods/periods.repo.js';
 import { jobIds } from '../../lib/queue/queues.js';
 import { importsRepo } from '../../modules/imports/imports.repo.js';
@@ -99,6 +100,11 @@ export function createMaintenanceProcessor(deps: MaintenanceDeps): Processor {
     if (data.task === 'closePeriod' && data.periodId) {
       const out = await closePeriod(data.periodId, deps.log);
       deps.log.info({ jobId: job.id, queue: 'maintenance', ...out }, 'cierre de período completado');
+      return out;
+    }
+    if (data.task === 'purgeRetention') {
+      const out = await purgeRetention(deps.log, new Date(deps.now?.() ?? Date.now()));
+      deps.log.info({ jobId: job.id, queue: 'maintenance', ...out }, 'purga por retención completada');
       return out;
     }
     const res = await runMaintenance(deps);
