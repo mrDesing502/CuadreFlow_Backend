@@ -18,6 +18,7 @@ shutdown.listen();
 await connectMongo(env.MONGO_URI, logger);
 const connection = createRedis(env.REDIS_URL, { forBullmq: true });
 await ensureUploadDir(env.UPLOAD_DIR);
+await ensureUploadDir(env.EXPORT_DIR);
 const queues = createQueues(connection);
 const processors = createProcessors(logger, { env, queues });
 

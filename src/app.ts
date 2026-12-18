@@ -30,6 +30,8 @@ import { periodsRoutes } from './modules/periods/periods.routes.js';
 import { createPeriodsCloseService } from './modules/periods/periods.service.js';
 import { aliasesRoutes } from './modules/aliases/aliases.routes.js';
 import { settingsRoutes } from './modules/settings/settings.routes.js';
+import { exportsRoutes, reconciliationExportsRoutes } from './modules/exports/exports.routes.js';
+import { createExportsService } from './modules/exports/exports.service.js';
 import { reconciliationsRoutes } from './modules/reconciliations/reconciliations.routes.js';
 
 export type AppEnv = Pick<
@@ -42,6 +44,7 @@ export type AppEnv = Pick<
   | 'RATE_LIMIT_MAX'
   | 'LOGIN_RATE_LIMIT_MAX'
   | 'UPLOAD_DIR'
+  | 'EXPORT_DIR'
   | 'MAX_UPLOAD_MB'
   | 'UPLOAD_RATE_LIMIT_MAX'
 >;
@@ -51,7 +54,7 @@ export interface AppDeps {
   logger: Logger;
   redis: Redis;
   /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
-  queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance'>;
+  queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance' | 'export'>;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
@@ -126,12 +129,16 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
       singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
     ),
   );
+  const exportsService = createExportsService({ exportQueue: queues?.export, exportDir: env.EXPORT_DIR });
+  // Antes que /reconciliations/:id para que `/:id/exports` no se pierda en otro router.
+  api.use('/reconciliations', reconciliationExportsRoutes(exportsService));
+  api.use('/exports', exportsRoutes(exportsService));
   api.use('/reconciliations', reconciliationsRoutes(createReconciliationsService({ matchQueue: queues?.match })));
   api.use('/matches', matchesRoutes());
   api.use('/aliases', aliasesRoutes());
   api.use('/settings', settingsRoutes());
   api.use('/periods', periodsRoutes(createPeriodsCloseService({ maintenanceQueue: queues?.maintenance })));
-  api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize, matchQueue: queues?.match, maintenanceQueue: queues?.maintenance })));
+  api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize, matchQueue: queues?.match, maintenanceQueue: queues?.maintenance, exportQueue: queues?.export })));
   api.use(notFoundHandler);
   app.use('/api/v1', api);
 
