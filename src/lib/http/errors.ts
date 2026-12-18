@@ -10,6 +10,7 @@ export type ErrorCode =
   | 'DUPLICATE_FILE'
   | 'PERIOD_CLOSED'
   | 'INVALID_STATE'
+  | 'GONE'
   | 'TEMPLATE_MISMATCH'
   | 'SERVICE_UNAVAILABLE'
   | 'RATE_LIMITED'
@@ -52,6 +53,7 @@ export const Errors = {
     new AppError(409, 'DUPLICATE_FILE', 'Este archivo ya fue importado', [{ path: 'importId', message: importId }]),
   periodClosed: () => new AppError(409, 'PERIOD_CLOSED', 'El período está cerrado'),
   invalidState: (msg: string) => new AppError(409, 'INVALID_STATE', msg),
+  gone: (msg: string) => new AppError(410, 'GONE', msg),
   templateMismatch: (details: ErrorDetail[]) =>
     new AppError(422, 'TEMPLATE_MISMATCH', 'La plantilla no encaja con las columnas del archivo', details),
   serviceUnavailable: (msg = 'Servicio no disponible, intenta más tarde') =>

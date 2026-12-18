@@ -87,6 +87,11 @@ const envSchema = z
     NORMALIZE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
     MATCH_CONCURRENCY: z.coerce.number().int().min(1).default(1),
     EXPORT_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+    // --- Exportación (F5) ---
+    /** Directorio de archivos exportados compartido API ↔ workers (0700). En producción, fuera del repo. */
+    EXPORT_DIR: z.string().min(1).default('./var/exports'),
+    /** Horas de vigencia de un export `done` antes de caducar (410). */
+    EXPORT_TTL_HOURS: z.coerce.number().int().min(1).default(1),
     // --- Ingesta (F1; 01 §2.4 y 04 requisitos 6 y 7) ---
     /** Directorio temporal compartido API ↔ workers. Se crea con permisos 0700. En producción, fuera del repo. */
     UPLOAD_DIR: z.string().min(1).default('./var/uploads'),

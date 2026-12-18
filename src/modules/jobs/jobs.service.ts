@@ -4,12 +4,15 @@ import { importsRepo } from '../imports/imports.repo.js';
 import type { ImportStatus } from '../imports/imports.model.js';
 import type { RunStatus } from '../reconciliations/reconciliations.model.js';
 import { periodsRepo } from '../periods/periods.repo.js';
+import { exportsRepo } from '../exports/exports.repo.js';
+import type { ExportStatus } from '../exports/exports.model.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 
 export interface JobsDeps {
   normalizeQueue?: Pick<Queue, 'getJob'>;
   matchQueue?: Pick<Queue, 'getJob'>;
   maintenanceQueue?: Pick<Queue, 'getJob'>;
+  exportQueue?: Pick<Queue, 'getJob'>;
 }
 
 type JobState = 'waiting' | 'active' | 'completed' | 'failed' | 'delayed';
@@ -26,6 +29,14 @@ const fromRunStatus: Record<RunStatus, JobState> = {
   running: 'active',
   done: 'completed',
   superseded: 'completed',
+  failed: 'failed',
+};
+
+const fromExportStatus: Record<ExportStatus, JobState> = {
+  queued: 'waiting',
+  processing: 'active',
+  done: 'completed',
+  expired: 'completed',
   failed: 'failed',
 };
 
@@ -83,12 +94,35 @@ export function createJobsService(deps: JobsDeps) {
     };
   }
 
+  /** `export-<exportId>`: el export debe ser del negocio; Mongo manda en el estado final. */
+  async function getExportJob(businessId: string, id: string, exportId: string) {
+    const exp = await exportsRepo.findById(businessId, exportId);
+    if (!exp || id !== `export-${exportId}`) throw Errors.notFound('Job no encontrado');
+    const job = deps.exportQueue ? await deps.exportQueue.getJob(id).catch(() => undefined) : undefined;
+    const final = exp.status === 'done' || exp.status === 'failed' || exp.status === 'expired';
+    const state: JobState = job && !final ? normalizeState(await job.getState()) : fromExportStatus[exp.status];
+    const progress =
+      job && typeof job.progress === 'object' && job.progress !== null
+        ? (job.progress as Record<string, unknown>)
+        : { phase: exp.status, processed: null, total: null };
+    return {
+      id,
+      queue: 'export',
+      state,
+      progress,
+      resourceId: exportId,
+      failedReason: state === 'failed' ? (exp.failedReason ?? 'Error al exportar') : null,
+      attemptsMade: job?.attemptsMade ?? 0,
+      finishedAt: final ? ((exp as { updatedAt?: Date }).updatedAt ?? null) : job?.finishedOn ? new Date(job.finishedOn) : null,
+    };
+  }
+
   return {
     async get(businessId: string, id: string) {
       const [queue, resourceId, runId] = id.split('-') as [string, string, string | undefined];
       if (queue === 'close') return getCloseJob(businessId, id, resourceId);
+      if (queue === 'export') return getExportJob(businessId, id, resourceId);
       if (queue === 'match') return getMatchJob(businessId, id, resourceId, runId ?? '');
-      // export (F5) aún no tiene recursos: deny-by-default.
       if (queue !== 'normalize') throw Errors.notFound('Job no encontrado');
       const imp = await importsRepo.findById(businessId, resourceId);
       if (!imp || imp.jobId !== id) throw Errors.notFound('Job no encontrado');

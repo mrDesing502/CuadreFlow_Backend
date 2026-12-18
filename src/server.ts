@@ -18,6 +18,7 @@ let shuttingDown = false;
 
 await connectMongo(env.MONGO_URI, logger);
 await ensureUploadDir(env.UPLOAD_DIR);
+await ensureUploadDir(env.EXPORT_DIR);
 await seedSystemTemplates();
 const redis = createRedis(env.REDIS_URL);
 const bullConnection = createRedis(env.REDIS_URL, { forBullmq: true });
