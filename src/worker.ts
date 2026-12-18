@@ -44,6 +44,8 @@ const workers = env.WORKER_QUEUES.map((name) => {
 if (env.WORKER_QUEUES.includes('maintenance')) {
   // Repetible cada hora (01 §2.1); upsert evita duplicar el scheduler entre reinicios.
   await queues.maintenance.upsertJobScheduler('maintenance-hourly', { every: 3_600_000 }, { name: 'sweep', data: {} });
+  // Purga diaria por retención (02 §5.1, F4 4.3b).
+  await queues.maintenance.upsertJobScheduler('maintenance-purge-daily', { every: 86_400_000 }, { name: 'purge', data: { task: 'purgeRetention' } });
 }
 logger.info('workers iniciados');
 

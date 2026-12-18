@@ -9,6 +9,7 @@ const settingsSchema = new Schema(
   {
     businessId: { type: Schema.Types.ObjectId, required: true },
     matching: { type: Schema.Types.Mixed, default: {} },
+    retention: { months: { type: Number, default: 12 } },
     version: { type: Number, required: true, default: 1 },
   },
   { timestamps: true, collection: 'settings' },

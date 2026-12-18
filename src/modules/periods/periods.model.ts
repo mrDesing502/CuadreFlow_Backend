@@ -1,6 +1,6 @@
 import { Schema, model, type InferSchemaType, type Types } from 'mongoose';
 
-export const PERIOD_STATUSES = ['open', 'closing', 'closed'] as const;
+export const PERIOD_STATUSES = ['open', 'closing', 'closed', 'purging'] as const;
 export type PeriodStatus = (typeof PERIOD_STATUSES)[number];
 
 const carrySchema = (peer: 'toPeriodId' | 'fromPeriodId') =>

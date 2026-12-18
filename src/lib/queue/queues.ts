@@ -16,6 +16,7 @@ export const jobPayloadSchemas = {
   /** `{}` = barrido horario; `closePeriod` = cierre de período (F4, 02 §4.3). */
   maintenance: z.union([
     z.object({}).strict(),
+    z.object({ task: z.literal('purgeRetention') }).strict(),
     z.object({ task: z.literal('closePeriod'), periodId: objectId, requestId: z.string().optional() }).strict(),
   ]),
 } satisfies Record<QueueName, z.ZodType>;

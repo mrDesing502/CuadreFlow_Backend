@@ -11,6 +11,8 @@ export const ACTIVITY_ACTIONS = [
   'period.create',
   'period.close',
   'period.reopen',
+  'period.purge',
+  'settings.update',
 ] as const;
 export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
 

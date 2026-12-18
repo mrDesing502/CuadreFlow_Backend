@@ -68,6 +68,32 @@ export const periodsRepo = {
       { $set: { status: 'closed', closedAt: new Date(), carryover } },
     ).exec();
   },
+  /** Negocios con períodos candidatos a purga (`closed` o ya en `purging`). */
+  purgeBusinessIds() {
+    return PeriodModel.distinct('businessId', { status: mongoose.trusted({ $in: ['closed', 'purging'] }) }).exec() as Promise<Types.ObjectId[]>;
+  },
+  /** `purging` (reanudar) o `closed` con `closedAt` anterior al corte. */
+  findPurgeCandidates(businessId: Types.ObjectId, cutoff: Date) {
+    return PeriodModel.find({
+      businessId,
+      $or: [{ status: 'purging' }, { status: 'closed', closedAt: mongoose.trusted({ $lt: cutoff }) }],
+    })
+      .sort({ key: 1 })
+      .lean<PeriodDoc[]>()
+      .exec();
+  },
+  /** Fence de la purga: closed→purging condicionado a `closed` y `version` (idempotente si ya está en `purging`). */
+  async fencePurge(p: PeriodDoc): Promise<boolean> {
+    if (p.status === 'purging') return true;
+    const res = await PeriodModel.updateOne(
+      { _id: p._id, status: 'closed', version: p.version },
+      { $set: { status: 'purging' }, $inc: { version: 1, writeSeq: 1 } },
+    ).exec();
+    return res.modifiedCount === 1;
+  },
+  deleteById(id: Types.ObjectId) {
+    return PeriodModel.deleteOne({ _id: id, status: 'purging' }).exec();
+  },
   setCarriedIn(id: Types.ObjectId, carriedIn: { fromPeriodId: Types.ObjectId; importIds: Types.ObjectId[]; count: number }) {
     return PeriodModel.updateOne({ _id: id }, { $set: { carriedIn } }).exec();
   },

@@ -29,6 +29,7 @@ import { matchesRoutes } from './modules/matches/matches.routes.js';
 import { periodsRoutes } from './modules/periods/periods.routes.js';
 import { createPeriodsCloseService } from './modules/periods/periods.service.js';
 import { aliasesRoutes } from './modules/aliases/aliases.routes.js';
+import { settingsRoutes } from './modules/settings/settings.routes.js';
 import { reconciliationsRoutes } from './modules/reconciliations/reconciliations.routes.js';
 
 export type AppEnv = Pick<
@@ -128,6 +129,7 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
   api.use('/reconciliations', reconciliationsRoutes(createReconciliationsService({ matchQueue: queues?.match })));
   api.use('/matches', matchesRoutes());
   api.use('/aliases', aliasesRoutes());
+  api.use('/settings', settingsRoutes());
   api.use('/periods', periodsRoutes(createPeriodsCloseService({ maintenanceQueue: queues?.maintenance })));
   api.use('/jobs', jobsRoutes(createJobsService({ normalizeQueue: queues?.normalize, matchQueue: queues?.match, maintenanceQueue: queues?.maintenance })));
   api.use(notFoundHandler);
