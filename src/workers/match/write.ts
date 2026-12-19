@@ -13,6 +13,32 @@ export const alertKeyOf = (a: Pick<EngineAlert, 'type' | 'txIds'>) => hash16('al
 
 const oid = (id: string) => new Types.ObjectId(id);
 
+export interface RunBase {
+  businessId: Types.ObjectId;
+  reconciliationId: Types.ObjectId;
+  runId: Types.ObjectId;
+  periodId: Types.ObjectId;
+}
+
+/** Documento de `alerts` para una alerta del motor. */
+export function alertDocOf(base: RunBase, a: EngineAlert, status: 'open' | 'dismissed'): Record<string, unknown> {
+  return {
+    ...base,
+    alertKey: alertKeyOf(a),
+    type: a.type,
+    severity: a.severity,
+    severityRank: a.severityRank,
+    amountCents: a.amountCents,
+    currency: a.currency,
+    txIds: a.txIds.map(oid),
+    day: a.day,
+    reason: a.reason,
+    status,
+    version: 0,
+    ...(a.carried ? { carried: true } : {}),
+  };
+}
+
 /**
  * Escribe el resultado de una etapa con `bulkWrite` (insertOne en lotes de 1000). Las alertas que
  * acompañan a un match (P4) reciben su `matchId`; las descartadas en la corrida anterior heredan
@@ -59,21 +85,7 @@ export async function writeStage(
   });
   const alertDocs = alerts.map((a) => {
     const alertKey = alertKeyOf(a);
-    const doc: Record<string, unknown> = {
-      ...base,
-      alertKey,
-      type: a.type,
-      severity: a.severity,
-      severityRank: a.severityRank,
-      amountCents: a.amountCents,
-      currency: a.currency,
-      txIds: a.txIds.map(oid),
-      day: a.day,
-      reason: a.reason,
-      status: ctx.dismissedAlertKeys.has(alertKey.toString('hex')) ? 'dismissed' : 'open',
-      version: 0,
-      ...(a.carried ? { carried: true } : {}),
-    };
+    const doc = alertDocOf(base, a, ctx.dismissedAlertKeys.has(alertKey.toString('hex')) ? 'dismissed' : 'open');
     const mId = a.matchKey ? idByKey.get(a.matchKey) : undefined;
     if (mId) doc.matchId = mId;
     return doc;

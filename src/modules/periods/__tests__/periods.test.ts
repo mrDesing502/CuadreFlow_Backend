@@ -110,7 +110,7 @@ describe('GET /periods/:id', () => {
     await ImportModel.create({ businessId: owner.businessId, periodId: p._id, source: 'bank', status: 'done', fileHash: Buffer.from(oid().toHexString()) });
     const res = await get(`/periods/${p._id}`);
     expect(res.status).toBe(200);
-    expect(res.body.data.counters).toEqual({ imports: { bank: { done: 1 } }, reconciliation: null, alerts: {}, matches: {} });
+    expect(res.body.data.counters).toEqual({ imports: { bank: { done: 1 } }, reconciliation: null, alerts: {}, alertsBySeverity: {}, reconciledCents: {}, matches: {} });
   });
 
   it('con conciliación: corrida activa, en curso, alertas abiertas por tipo y matches por estado', async () => {
@@ -152,6 +152,8 @@ describe('GET /periods/:id', () => {
       imports: { bank: { done: 1, failed: 1 }, sales: { done: 1 } },
       reconciliation: { id: recId.toString(), activeRunId: done._id.toString(), activeRunStatus: 'done', runInProgress: true, stale: false, staleReason: null },
       alerts: { pago_no_reportado: 2, venta_sin_cobro: 1 },
+      alertsBySeverity: { high: 3 },
+      reconciledCents: { GTQ: 2 },
       matches: { auto: 2, suggested: 1 },
     });
   });

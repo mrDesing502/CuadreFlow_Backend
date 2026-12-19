@@ -3,7 +3,7 @@ import { decodeCursor, encodeCursor } from '../../lib/http/cursor.js';
 import { Errors } from '../../lib/http/errors.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 import { transactionsRepo } from '../transactions/transactions.repo.js';
-import type { TransactionDoc } from '../transactions/transactions.model.js';
+import { toPublicTx } from '../transactions/transactions.public.js';
 import type { MatchDoc } from './matches.model.js';
 import { matchesRepo } from './matches.repo.js';
 import { matchCursor, type ListMatchesQuery } from './matches.schemas.js';
@@ -26,22 +26,6 @@ export function toListItem(m: MatchDoc) {
     refBank: m.refBank ?? null,
     refSales: m.refSales ?? null,
     version: m.version,
-  };
-}
-
-/** Solo campos no sensibles (sin hashes ni contraparte). */
-function toPublicTx(t: TransactionDoc) {
-  return {
-    id: t._id.toString(),
-    source: t.source,
-    rowNo: t.rowNo,
-    day: t.day,
-    amountCents: t.amountCents,
-    currency: t.currency,
-    refRaw: t.refRaw ?? null,
-    description: t.description ?? null,
-    channel: t.channel ?? null,
-    processor: t.processor ?? null,
   };
 }
 
