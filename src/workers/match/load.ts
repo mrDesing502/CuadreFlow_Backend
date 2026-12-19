@@ -8,7 +8,7 @@ import { MatchModel } from '../../modules/matches/matches.model.js';
 import { TransactionModel } from '../../modules/transactions/transactions.model.js';
 
 /** Proyección mínima de `transactions` que necesita el motor (02 §3.2). */
-const PROJECTION = {
+export const PROJECTION = {
   _id: 1,
   importId: 1,
   source: 1,
@@ -29,7 +29,7 @@ const PROJECTION = {
   carriedFromTxId: 1,
 } as const;
 
-interface TxRow {
+export interface TxRow {
   _id: Types.ObjectId;
   importId: Types.ObjectId;
   source: 'bank' | 'sales';
@@ -55,6 +55,30 @@ export interface LoadedTxs {
   sales: EngineTx[];
   /** Texto a mostrar por transacción (refBank/refSales desnormalizados en matches). */
   labels: Map<string, string>;
+}
+
+/** Fila de `transactions` → `EngineTx` (sin `dupOf`, que depende del resto del import). */
+export function toEngineTx(r: TxRow): EngineTx {
+  const channel = (r.channel ?? 'unknown') as Channel;
+  const card = r.source === 'sales' && channel === 'card' ? parseCardInfo(r.description ?? r.refRaw) : { cardType: null, installments: 1 };
+  const tx: EngineTx = {
+    id: r._id.toString(),
+    importId: r.importId.toString(),
+    rowNo: r.rowNo,
+    day: r.day,
+    amountCents: r.amountCents,
+    currency: r.currency,
+    channel,
+    processor: r.processor ?? null,
+    cardType: card.cardType,
+    installments: card.installments,
+    refText: r.refText ?? '',
+    refNums: r.refNums ?? [],
+    refSig: r.refSig ?? '',
+    outOfPeriod: r.outOfPeriod === true,
+  };
+  if (r.carriedFromTxId) tx.carried = true;
+  return tx;
 }
 
 /**
@@ -86,25 +110,7 @@ export async function loadTransactions(businessId: Types.ObjectId, importIds: re
   const out: LoadedTxs = { bank: [], sales: [], labels: new Map() };
   for (const r of rows) {
     const id = r._id.toString();
-    const channel = (r.channel ?? 'unknown') as Channel;
-    const card = r.source === 'sales' && channel === 'card' ? parseCardInfo(r.description ?? r.refRaw) : { cardType: null, installments: 1 };
-    const tx: EngineTx = {
-      id,
-      importId: r.importId.toString(),
-      rowNo: r.rowNo,
-      day: r.day,
-      amountCents: r.amountCents,
-      currency: r.currency,
-      channel,
-      processor: r.processor ?? null,
-      cardType: card.cardType,
-      installments: card.installments,
-      refText: r.refText ?? '',
-      refNums: r.refNums ?? [],
-      refSig: r.refSig ?? '',
-      outOfPeriod: r.outOfPeriod === true,
-    };
-    if (r.carriedFromTxId) tx.carried = true;
+    const tx = toEngineTx(r);
     if (r.dup?.ofTxId) tx.dupOf = r.dup.ofTxId.toString();
     else if (r.dup?.inFile) {
       const h = toBuffer(r.contentHash)?.toString('base64');

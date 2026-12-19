@@ -4,6 +4,8 @@ import { fuzzyRef, TOKEN_MATCH_MIN } from '../../engine/text/similarity.js';
 import { Errors } from '../../lib/http/errors.js';
 import { pairKeyOf } from '../../workers/match/write.js';
 import { activityService } from '../activity/activity.service.js';
+import { releaseAlerts } from '../alerts/alerts.release.js';
+import { alertsRepo } from '../alerts/alerts.repo.js';
 import { learn, unlearn } from '../aliases/aliases.service.js';
 import { PeriodModel } from '../periods/periods.model.js';
 import { ReconciliationModel, RunModel } from '../reconciliations/reconciliations.model.js';
@@ -235,6 +237,8 @@ async function inTxn<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> 
   }
 }
 
+const txIdsOf = (m: Pick<MatchDoc, 'bankTxIds' | 'salesTxIds'>) => [...m.bankTxIds, ...m.salesTxIds];
+
 const view = (m: MatchDoc, extra: Record<string, unknown> = {}) => ({ ...toListItem(m), reviewedAt: m.reviewedAt ?? null, ...extra });
 
 export const matchesReviewService = {
@@ -266,6 +270,7 @@ export const matchesReviewService = {
         const m = await loadForReview(businessId, matchId, body.version, ['auto', 'suggested', 'confirmed'], session);
         await touchPeriod(businessId, m.periodId, session);
         const upd = await closeMatch(businessId, m, 'rejected', session);
+        await releaseAlerts(m, session);
         if (usedAlias(m)) {
           const txs = await txsOf(businessId, m, session);
           const b = txs.bank[0];
@@ -290,8 +295,11 @@ export const matchesReviewService = {
         throw Errors.validation([{ path: 'bankTxIds', message: 'Las transacciones son las mismas del match actual' }]);
       }
       await closeMatch(businessId, m, 'rejected', session);
+      // Primero vuelven las alertas del match viejo y luego se resuelven las del nuevo.
+      await releaseAlerts(m, session);
       await assertFree(businessId, m.runId, body.bankTxIds, body.salesTxIds, session);
       const created = await upsertManual(scope, businessId, m.periodId, fields, session);
+      await alertsRepo.resolveForTxs(businessId, m.runId, txIdsOf(created), session);
       const pair = aliasPair({ kind: created.kind }, txs.bank, txs.sales, false);
       if (pair) await learn({ businessId, ...pair, matchId: created._id, session });
       return view(created, { aliasLearned: Boolean(pair), replacedMatchId: matchId });
@@ -310,6 +318,7 @@ export const matchesReviewService = {
       const txs = await loadTxs(businessId, scope, scope.rec.periodId, body.bankTxIds, body.salesTxIds, session);
       await assertFree(businessId, scope.runId, body.bankTxIds, body.salesTxIds, session);
       const created = await upsertManual(scope, businessId, scope.rec.periodId, manualFields(txs.bank, txs.sales, body.note), session);
+      await alertsRepo.resolveForTxs(businessId, scope.runId, txIdsOf(created), session);
       const pair = aliasPair({ kind: created.kind }, txs.bank, txs.sales, false);
       if (pair) await learn({ businessId, ...pair, matchId: created._id, session });
       return view(created, { aliasLearned: Boolean(pair) });

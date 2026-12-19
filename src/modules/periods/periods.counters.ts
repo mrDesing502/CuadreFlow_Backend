@@ -20,10 +20,10 @@ export async function periodCounters(businessId: string, periodId: Types.ObjectI
   const imports: Record<string, Record<string, number>> = {};
   for (const r of impRows) (imports[r._id.source] ??= {})[r._id.status] = r.n;
 
-  if (!rec) return { imports, reconciliation: null, alerts: {}, matches: {} };
+  if (!rec) return { imports, reconciliation: null, alerts: {}, alertsBySeverity: {}, reconciledCents: {}, matches: {} };
 
   const runId = rec.activeRunId;
-  const [activeRun, inProgress, alertRows, matchRows] = await Promise.all([
+  const [activeRun, inProgress, alertRows, severityRows, matchRows, reconciledRows] = await Promise.all([
     runId ? RunModel.findOne({ businessId: biz, _id: runId }).lean().exec() : null,
     RunModel.exists({ businessId: biz, reconciliationId: rec._id, status: mongoose.trusted({ $in: ['queued', 'running'] }) }),
     runId
@@ -33,9 +33,21 @@ export async function periodCounters(businessId: string, periodId: Types.ObjectI
         ])
       : [],
     runId
+      ? AlertModel.aggregate<Counted>([
+          { $match: { businessId: biz, runId, status: 'open' } },
+          { $group: { _id: '$severity', n: { $sum: 1 } } },
+        ])
+      : [],
+    runId
       ? MatchModel.aggregate<Counted>([
           { $match: { businessId: biz, runId } },
           { $group: { _id: '$status', n: { $sum: 1 } } },
+        ])
+      : [],
+    runId
+      ? MatchModel.aggregate<Counted>([
+          { $match: { businessId: biz, runId, status: { $in: ['auto', 'confirmed'] } } },
+          { $group: { _id: '$currency', n: { $sum: '$bankAmountCents' } } },
         ])
       : [],
   ]);
@@ -51,6 +63,8 @@ export async function periodCounters(businessId: string, periodId: Types.ObjectI
       staleReason: rec.staleReason ?? null,
     },
     alerts: toMap(alertRows),
+    alertsBySeverity: toMap(severityRows),
+    reconciledCents: toMap(reconciledRows),
     matches: toMap(matchRows),
   };
 }

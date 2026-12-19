@@ -3,6 +3,9 @@ import { ALERT_TYPES, SEVERITIES } from '../../engine/types.js';
 
 export const ALERT_STATUSES = ['open', 'resolved', 'dismissed'] as const;
 
+/** Alertas cuyo pendiente se arrastra al período siguiente (02 §4.3); emparejar a mano las resuelve. */
+export const CARRY_ALERT_TYPES = ['pago_no_reportado', 'venta_sin_cobro', 'pendiente_acreditacion'] as const;
+
 /**
  * 02 §1.8 + 03 §7 — alertas tipificadas con severidad y motivo legible. Los pendientes son
  * alertas (`pago_no_reportado`, `venta_sin_cobro`): el arrastre al cerrar (F4) es una consulta

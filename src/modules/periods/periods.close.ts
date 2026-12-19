@@ -2,7 +2,7 @@ import mongoose, { Types } from 'mongoose';
 import type { Logger } from 'pino';
 import { hash16 } from '../../lib/normalize/hash.js';
 import { toBuffer } from '../../lib/db/mongo.js';
-import { AlertModel } from '../alerts/alerts.model.js';
+import { AlertModel, CARRY_ALERT_TYPES } from '../alerts/alerts.model.js';
 import { ImportModel } from '../imports/imports.model.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 import { TransactionModel, type TransactionDoc } from '../transactions/transactions.model.js';
@@ -10,8 +10,6 @@ import { transactionsRepo, type NewTransaction } from '../transactions/transacti
 import type { PeriodDoc } from './periods.model.js';
 import { periodsRepo } from './periods.repo.js';
 
-/** Alertas cuyo pendiente se arrastra al período siguiente (02 §4.3). */
-export const CARRY_ALERT_TYPES = ['pago_no_reportado', 'venta_sin_cobro', 'pendiente_acreditacion'] as const;
 const BATCH = 1000;
 const SOURCES = ['bank', 'sales'] as const;
 
