@@ -12,7 +12,7 @@ const auth = (req: Request) => {
 };
 
 /** `POST /reconciliations/:id/exports`: se monta en `/reconciliations` detrás de requireAuth (cualquier rol). */
-export function reconciliationExportsRoutes(service: ExportsService): Router {
+export function reconciliationExportsRoutes(service: ExportsService, exportLimiter: RequestHandler): Router {
   const r = Router();
   const create: RequestHandler = async (req, res) => {
     const a = auth(req);
@@ -23,7 +23,7 @@ export function reconciliationExportsRoutes(service: ExportsService): Router {
     );
     res.status(202).location(`/api/v1/jobs/${out.jobId}`).json({ data: out });
   };
-  r.post('/:id/exports', validate({ params: idParams, body: createExportBody }), create);
+  r.post('/:id/exports', exportLimiter, validate({ params: idParams, body: createExportBody }), create);
   return r;
 }
 

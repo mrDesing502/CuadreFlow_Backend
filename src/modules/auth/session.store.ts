@@ -11,6 +11,8 @@ const sessionSchema = z.object({
   userId: z.string(),
   businessId: z.string(),
   role: z.enum(ROLES),
+  /** `sessionVersion` del usuario al iniciar sesión. Las sesiones anteriores al campo cuentan como 0. */
+  sv: z.number().int().default(0),
 });
 export type SessionData = z.infer<typeof sessionSchema>;
 

@@ -1,10 +1,11 @@
-import express, { type Express } from 'express';
+import express, { type Express, type Request } from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
 import type { Redis } from 'ioredis';
 import type { Env } from './config/env.js';
+import { httpErrSerializer } from './config/logger.js';
 import { errorHandler, notFoundHandler } from './lib/http/errorHandler.js';
 import { genRequestId } from './lib/http/requestId.js';
 import { corsWhitelist, verifyOrigin } from './lib/http/security.js';
@@ -12,7 +13,7 @@ import { redisRateLimit } from './lib/http/rateLimit.js';
 import { pingMongo } from './lib/db/mongo.js';
 import { pingRedis } from './lib/queue/redis.js';
 import { createSessionStore } from './modules/auth/session.store.js';
-import { requireAuth } from './modules/auth/auth.middleware.js';
+import { loginEmailHash, requireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthController } from './modules/auth/auth.controller.js';
 import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
@@ -43,10 +44,12 @@ export type AppEnv = Pick<
   | 'RATE_LIMIT_WINDOW_MS'
   | 'RATE_LIMIT_MAX'
   | 'LOGIN_RATE_LIMIT_MAX'
+  | 'LOGIN_ACCOUNT_RATE_LIMIT_MAX'
   | 'UPLOAD_DIR'
   | 'EXPORT_DIR'
   | 'MAX_UPLOAD_MB'
   | 'UPLOAD_RATE_LIMIT_MAX'
+  | 'EXPORT_RATE_LIMIT_MAX'
 >;
 
 export interface AppDeps {
@@ -58,6 +61,9 @@ export interface AppDeps {
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
+
+/** Clave de rate limit por usuario; solo detrás de requireAuth. */
+const byUser = (req: Request) => `u:${req.auth?.userId ?? 'anon'}`;
 
 /** Express sin listen (testeable con supertest). */
 export function createApp({ env, logger, redis, queues, isShuttingDown = () => false }: AppDeps): Express {
@@ -75,7 +81,13 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
       genReqId: genRequestId,
       autoLogging: { ignore: (req) => req.url === '/health' || req.url === '/ready' },
       serializers: {
-        req: (req: { id: unknown; method: string; url: string }) => ({ id: req.id, method: req.method, url: req.url }),
+        err: httpErrSerializer,
+        // Solo la ruta: la query lleva nombres y montos (`?q=`). Tampoco se copian req.query ni las cabeceras.
+        req: (req: { id: unknown; method: string; url: string }) => ({
+          id: req.id,
+          method: req.method,
+          url: req.url.split('?', 1)[0],
+        }),
       },
     }),
   );
@@ -108,6 +120,15 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
     authPublicRoutes(
       authCtrl,
       redisRateLimit({ redis, prefix: 'login', windowMs: env.RATE_LIMIT_WINDOW_MS, limit: env.LOGIN_RATE_LIMIT_MAX }),
+      // Por cuenta: frena el reparto de intentos entre muchas IPs. Solo cuentan los fallos (401).
+      redisRateLimit({
+        redis,
+        prefix: 'login-acct',
+        windowMs: env.RATE_LIMIT_WINDOW_MS,
+        limit: env.LOGIN_ACCOUNT_RATE_LIMIT_MAX,
+        keyGenerator: loginEmailHash,
+        countOnlyStatus: [401],
+      }),
     ),
   );
   // Deny-by-default: todo lo que sigue (incluidas rutas inexistentes) exige sesión.
@@ -124,14 +145,20 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
         prefix: 'upload',
         windowMs: 3_600_000,
         limit: env.UPLOAD_RATE_LIMIT_MAX,
-        keyGenerator: (req) => `u:${req.auth?.userId ?? 'anon'}`,
+        keyGenerator: byUser,
       }),
       singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
     ),
   );
   const exportsService = createExportsService({ exportQueue: queues?.export, exportDir: env.EXPORT_DIR });
   // Antes que /reconciliations/:id para que `/:id/exports` no se pierda en otro router.
-  api.use('/reconciliations', reconciliationExportsRoutes(exportsService));
+  api.use(
+    '/reconciliations',
+    reconciliationExportsRoutes(
+      exportsService,
+      redisRateLimit({ redis, prefix: 'export', windowMs: 3_600_000, limit: env.EXPORT_RATE_LIMIT_MAX, keyGenerator: byUser }),
+    ),
+  );
   api.use('/exports', exportsRoutes(exportsService));
   api.use('/reconciliations', reconciliationsRoutes(createReconciliationsService({ matchQueue: queues?.match })));
   api.use('/matches', matchesRoutes());

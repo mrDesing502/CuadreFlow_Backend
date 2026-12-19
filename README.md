@@ -112,6 +112,7 @@ cp .env.example .env
 | `WORKER_HEALTH_PORT`                                                              | Puerto de salud del worker (solo en `127.0.0.1`)                                                             | Por defecto `9464`                                                                     |
 | `NORMALIZE_CONCURRENCY`, `MATCH_CONCURRENCY`, `EXPORT_CONCURRENCY`                | Concurrencia de cada cola                                                                                    | Por defecto `2`, `1` y `2`                                                             |
 | `UPLOAD_DIR`, `MAX_UPLOAD_MB`, `UPLOAD_RATE_LIMIT_MAX`                            | Carpeta temporal de subidas, tamaño máximo por archivo y subidas por usuario y hora                          | Por defecto `./var/uploads`, `20` y `10`                                               |
+| `LOGIN_ACCOUNT_RATE_LIMIT_MAX`, `EXPORT_RATE_LIMIT_MAX` | Logins fallidos por cuenta y ventana; exportaciones por usuario y hora | Por defecto `20` y `20` |
 | `IMPORT_MAX_ROWS`, `UPLOAD_ORPHAN_HOURS`                                          | Tope de filas por importación y horas tras las que se barren las subidas huérfanas                           | Por defecto `200000` y `2`                                                             |
 | `EXPORT_DIR`, `EXPORT_TTL_HOURS`                                                  | Carpeta de archivos exportados (API y workers deben verla) y horas de vida de cada exportación              | Por defecto `./var/exports` y `1`                                                      |
 | `TEST_REDIS_URL`                                                                  | Redis para la suite de pruebas                                                                               | Opcional; si falta se usa `REDIS_URL` con la base `15`                                 |
@@ -139,6 +140,12 @@ npm run user:create -- --email <correo> --name "<nombre>" --role owner
 ```
 
 Los roles disponibles son `owner` y `reviewer`.
+
+Para cambiar una contraseña (cierra todas las sesiones abiertas de ese usuario):
+
+```bash
+npm run user:password -- --email <correo>
+```
 
 ## 7. Ejecutar el proyecto
 
@@ -176,6 +183,7 @@ CuadreFlow_Backend/
 │   ├── bench/                          # npm run bench: tiempo del job match
 │   ├── demo/                           # Generador de datos demo determinista
 │   ├── create-user.ts                  # npm run user:create
+│   ├── set-password.ts                 # npm run user:password
 │   └── seed.ts                         # npm run db:seed (plantillas de sistema)
 ├── src/
 │   ├── config/                         # env.ts (zod) y logger.ts (pino + redact)
@@ -418,6 +426,7 @@ Todas las rutas de negocio cuelgan de `/api/v1`. Salvo `POST /auth/login`, todo 
 | `npm run build`                                                                        | Compila a `dist/` (`tsc -p tsconfig.build.json`).                                           |
 | `npm start` / `npm run start:worker`                                                   | Arranca la API o los workers compilados.                                                    |
 | `npm run user:create -- --email <correo> --name <nombre> --role <owner\|reviewer>`      | Crea un usuario (pide la contraseña).                                                       |
+| `npm run user:password -- --email <correo>`                                            | Cambia la contraseña (la pide) y cierra las sesiones abiertas del usuario.                  |
 | `npm run db:seed`                                                                      | Siembra las plantillas de sistema (idempotente; la API también lo hace al arrancar).        |
 | `npm run typecheck`                                                                    | Revisa los tipos (`tsc --noEmit`).                                                          |
 | `npm run lint`                                                                         | ESLint.                                                                                     |

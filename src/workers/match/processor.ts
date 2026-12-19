@@ -147,7 +147,7 @@ export function createMatchProcessor(deps: MatchDeps): Processor {
     } catch (err) {
       const attempts = job.opts.attempts ?? 1;
       const last = err instanceof UnrecoverableError || job.attemptsMade + 1 >= attempts;
-      log.warn({ err: err instanceof Error ? err.message : String(err), last }, 'conciliación fallida');
+      log.warn({ err, last }, 'conciliación fallida');
       if (last) {
         const reason = err instanceof UnrecoverableError ? err.message : 'Error al conciliar; intenta de nuevo';
         await reconciliationsRepo.markFailed(run, reason);

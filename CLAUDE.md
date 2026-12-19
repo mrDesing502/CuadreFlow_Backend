@@ -49,6 +49,8 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 - Toda entrada pasa por `validate({ body, query, params })` con zod; bodies con `.strict()`. Nada crudo hacia mongoose.
 - Deny-by-default: en `/api/v1` todo va detrás de `requireAuth` salvo `POST /auth/login`. Roles con `requireRole('owner')`.
 - Sesión: token opaco de 256 bits en cookie `__Host-cf_sid` (`HttpOnly; Secure; SameSite=Strict`); en Redis solo su SHA-256 (`cf:sess:*`).
+- `users.sessionVersion` ↔ `sv` de la sesión: `npm run user:password -- --email ...` cambia la contraseña, lo incrementa y cierra las sesiones abiertas.
+- Login limitado por IP (`LOGIN_RATE_LIMIT_MAX`) y por cuenta (`LOGIN_ACCOUNT_RATE_LIMIT_MAX`, solo fallos). En logs: IP y hash del correo; nunca el correo ni la query string.
 - `businessId` en todos los documentos y primero en los índices (excepción: `users.email`, único global para el login).
 - Jobs: payload solo con IDs (`lib/queue/queues.ts`), `jobId` determinista con `-` (BullMQ prohíbe `:`), idempotentes.
 - Con `sanitizeFilter` activo, los operadores construidos por el servidor van con `mongoose.trusted({...})`; BinData leído con `lean()` → `toBuffer()`.

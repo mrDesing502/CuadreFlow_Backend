@@ -37,7 +37,7 @@ const workers = env.WORKER_QUEUES.map((name) => {
     stalledInterval: 30_000,
     maxStalledCount: 1,
   });
-  w.on('failed', (job, err) => logger.warn({ queue: name, jobId: job?.id, err: err.message }, 'job fallido'));
+  w.on('failed', (job, err) => logger.warn({ queue: name, jobId: job?.id, err }, 'job fallido'));
   w.on('error', (err) => logger.error({ queue: name, err }, 'error del worker'));
   return w;
 });

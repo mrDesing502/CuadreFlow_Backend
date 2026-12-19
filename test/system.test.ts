@@ -69,6 +69,23 @@ describe('CORS', () => {
   });
 });
 
+describe('logs de peticiones', () => {
+  it('no incluyen la query string ni sus valores, ni en éxito ni en error', async () => {
+    const lines: string[] = [];
+    const logger = pino({ level: 'trace' }, { write: (l: string) => void lines.push(l) });
+    const app = createApp({ env: testEnv(), logger, redis: ctx.redis });
+    const qs = '?q=Juan%20Perez&monto=123456';
+    const ref = 'http://localhost:5173/x?q=Juan%20Perez&monto=123456';
+    for (const path of ['/health', '/no-existe', '/api/v1/imports', '/%zz']) {
+      await request(app).get(`${path}${qs}`).set('Referer', ref);
+    }
+    const all = lines.join('');
+    const urls = lines.map((l) => JSON.parse(l)).filter((l) => l.res).map((l) => l.req.url);
+    expect(urls).toEqual(expect.arrayContaining(['/no-existe', '/api/v1/imports']));
+    for (const leak of ['Juan', 'Perez', '123456', '?q', 'monto']) expect(all).not.toContain(leak);
+  });
+});
+
 describe('formato de error', () => {
   it('ruta inexistente fuera de la API → 404 con {code,message,details,requestId}', async () => {
     const res = await request(ctx.app).get('/no-existe');

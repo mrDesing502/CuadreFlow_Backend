@@ -12,7 +12,13 @@ export function createAuthService(sessions: SessionStore) {
       if (!user) throw Errors.invalidCredentials();
       const pub = toPublicUser(user);
       // Token nuevo en cada login: evita fijación de sesión.
-      const token = await sessions.create({ userId: pub.id, businessId: pub.businessId, role: pub.role });
+      // `sv` sale del mismo documento cuyo hash se verificó: si la contraseña cambia entre medias, no vale.
+      const token = await sessions.create({
+        userId: pub.id,
+        businessId: pub.businessId,
+        role: pub.role,
+        sv: user.sessionVersion ?? 0,
+      });
       await activityService.record({ businessId: pub.businessId, userId: pub.id, action: 'auth.login', requestId });
       return { token, user: pub };
     },

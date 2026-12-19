@@ -2,9 +2,11 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Types, type Model } from 'mongoose';
+import { pino } from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createAndLogin, setupTestApp, TEST_ORIGIN, type TestContext } from '../../../../test/helpers.js';
+import { createAndLogin, setupTestApp, testEnv, TEST_ORIGIN, type TestContext } from '../../../../test/helpers.js';
+import { createApp } from '../../../app.js';
 import { ActivityModel as ActivityM } from '../../activity/activity.model.js';
 import { PeriodModel as PeriodM } from '../../periods/periods.model.js';
 import { ReconciliationModel as ReconM, RunModel as RunM } from '../../reconciliations/reconciliations.model.js';
@@ -96,6 +98,30 @@ describe('POST /reconciliations/:id/exports', () => {
     for (const body of [{}, { format: 'csv' }, { format: 'xlsx', extra: 1 }]) {
       expect((await api('post', `/reconciliations/${rec._id}/exports`).send(body)).status).toBe(400);
     }
+  });
+});
+
+describe('límite de exportaciones por usuario', () => {
+  it('por defecto son 20 por hora', () => {
+    expect(testEnv().EXPORT_RATE_LIMIT_MAX).toBe(20);
+  });
+  it('429 al superar el cupo del usuario, sin afectar a otros usuarios del negocio', async () => {
+    const app = createApp({
+      env: { ...ctx.env, EXPORT_RATE_LIMIT_MAX: 2 }, logger: pino({ level: 'silent' }), redis: ctx.redis, queues: ctx.queues,
+    });
+    await ctx.redis.del(...(await ctx.redis.keys('cf:rl:export:*')), 'cf:rl:export:_');
+    const { rec } = await seedRec();
+    const post = (cookie: string) =>
+      request(app).post(`/api/v1/reconciliations/${rec._id}/exports`).set('Cookie', cookie).set('Origin', TEST_ORIGIN).send({ format: 'xlsx' });
+    expect((await post(owner.cookie)).status).toBe(202);
+    expect((await post(owner.cookie)).status).not.toBe(429);
+    const third = await post(owner.cookie);
+    expect(third.status).toBe(429);
+    expect(third.body.error.code).toBe('RATE_LIMITED');
+    expect((await post(reviewer.cookie)).status).not.toBe(429);
+    const ttl = await ctx.redis.pttl(`cf:rl:export:u:${owner.userId}`);
+    expect(ttl).toBeGreaterThan(3_500_000);
+    expect(ttl).toBeLessThanOrEqual(3_600_000);
   });
 });
 
