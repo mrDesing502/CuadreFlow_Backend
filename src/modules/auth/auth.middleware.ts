@@ -1,5 +1,7 @@
-import type { RequestHandler } from 'express';
-import { Errors } from '../../lib/http/errors.js';
+import { createHash } from 'node:crypto';
+import type { ErrorRequestHandler, Request, RequestHandler } from 'express';
+import { AppError, Errors } from '../../lib/http/errors.js';
+import { normalizeEmail } from '../users/users.repo.js';
 import { usersService } from '../users/users.service.js';
 import type { Role } from '../users/users.model.js';
 import type { SessionStore } from './session.store.js';
@@ -14,9 +16,10 @@ export function requireAuth(sessions: SessionStore): RequestHandler {
     if (typeof token !== 'string') throw Errors.unauthorized();
     const session = await sessions.get(token);
     if (!session) throw Errors.unauthorized();
-    // Se relee el usuario: un usuario desactivado pierde el acceso al instante.
+    // Se relee el usuario: un usuario desactivado pierde el acceso al instante,
+    // y una sesión anterior al último cambio de contraseña (sessionVersion) deja de valer.
     const user = await usersService.findActiveById(session.userId);
-    if (!user) {
+    if (!user || (user.sessionVersion ?? 0) !== session.sv) {
       await sessions.destroy(token);
       throw Errors.unauthorized();
     }
@@ -29,6 +32,20 @@ export function requireAuth(sessions: SessionStore): RequestHandler {
     next();
   };
 }
+
+/** SHA-256 del correo del login, normalizado como en la búsqueda del usuario. */
+export function loginEmailHash(req: Request): string {
+  const email: unknown = (req.body as { email?: unknown } | undefined)?.email;
+  return createHash('sha256').update(typeof email === 'string' ? normalizeEmail(email) : '').digest('hex');
+}
+
+/** Registra cada login rechazado (credenciales o límite) con IP y hash del correo; nunca el correo ni la contraseña. */
+export const logLoginFailure: ErrorRequestHandler = (err, req, _res, next) => {
+  if (err instanceof AppError && (err.status === 401 || err.status === 429)) {
+    req.log.warn({ ip: req.ip, emailHash: loginEmailHash(req), code: err.code }, 'login fallido');
+  }
+  next(err);
+};
 
 export function requireRole(...roles: Role[]): RequestHandler {
   return (req, _res, next) => {

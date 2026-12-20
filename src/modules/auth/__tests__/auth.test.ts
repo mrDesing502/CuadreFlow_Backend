@@ -1,5 +1,10 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { pino } from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../../../app.js';
 import { setupTestApp, sessionCookie, TEST_ORIGIN, type TestContext } from '../../../../test/helpers.js';
 import { usersService } from '../../users/users.service.js';
 import { UserModel } from '../../users/users.model.js';
@@ -141,6 +146,127 @@ describe('rutas protegidas (deny-by-default)', () => {
     const keys = await ctx.redis.keys('cf:sess:*');
     expect(keys.length).toBeGreaterThan(0);
     expect(keys.some((k) => k.includes(token))).toBe(false);
+  });
+});
+
+describe('sessionVersion: cambiar la contraseña cierra las sesiones abiertas', () => {
+  const NUEVA = 'otra-contrasena-larga-456';
+  const me = (cookie: string) => request(ctx.app).get('/api/v1/auth/me').set('Cookie', cookie);
+  const redisKey = (cookie: string) =>
+    `cf:sess:${createHash('sha256').update(cookie.split('=')[1] ?? '').digest('hex')}`;
+  const setPassword = (args: string[], password: string) =>
+    promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/set-password.ts', ...args], {
+      env: {
+        PATH: process.env.PATH, // eslint-disable-line no-restricted-properties
+        NODE_ENV: 'test',
+        TRUST_PROXY: 'false',
+        CORS_ORIGINS: TEST_ORIGIN,
+        MONGO_URI: ctx.env.MONGO_URI,
+        REDIS_URL: ctx.env.REDIS_URL,
+        CF_NEW_PASSWORD: password,
+      },
+    });
+  const newUser = (email: string) =>
+    usersService.createUser({ businessId: owner.businessId, email, name: 'SV', role: 'reviewer', password: PASSWORD });
+
+  it('si la versión del usuario no coincide → el mismo 401 que una sesión inválida, y la sesión se destruye', async () => {
+    const user = await newUser('sv1@ejemplo.com');
+    const cookie = sessionCookie((await login('sv1@ejemplo.com')).headers['set-cookie']);
+    expect((await me(cookie)).status).toBe(200);
+    await UserModel.updateOne({ _id: user.id }, { $inc: { sessionVersion: 1 } });
+    const res = await me(cookie);
+    const invalid = await me(`__Host-cf_sid=${'a'.repeat(43)}`);
+    expect(res.status).toBe(401);
+    expect({ ...res.body.error, requestId: '' }).toEqual({ ...invalid.body.error, requestId: '' });
+    expect(await ctx.redis.exists(redisKey(cookie))).toBe(0);
+    const again = sessionCookie((await login('sv1@ejemplo.com')).headers['set-cookie']);
+    expect((await me(again)).status).toBe(200);
+  });
+
+  it('usuarios y sesiones anteriores sin el campo cuentan como versión 0', async () => {
+    const user = await newUser('sv2@ejemplo.com');
+    const _id = (await UserModel.findById(user.id).lean())?._id;
+    await UserModel.collection.updateOne({ _id }, { $unset: { sessionVersion: '' } });
+    const cookie = sessionCookie((await login('sv2@ejemplo.com')).headers['set-cookie']);
+    const stored = JSON.parse((await ctx.redis.get(redisKey(cookie))) ?? '{}') as Record<string, unknown>;
+    expect(stored.sv).toBe(0);
+    delete stored.sv;
+    await ctx.redis.set(redisKey(cookie), JSON.stringify(stored), 'EX', 600);
+    expect((await me(cookie)).status).toBe(200);
+    await UserModel.updateOne({ _id }, { $inc: { sessionVersion: 1 } });
+    expect((await me(cookie)).status).toBe(401);
+  });
+
+  it('scripts/set-password.ts cambia la contraseña e invalida las sesiones', async () => {
+    await newUser('sv3@ejemplo.com');
+    const cookie = sessionCookie((await login('sv3@ejemplo.com')).headers['set-cookie']);
+    const { stdout } = await setPassword(['--email', 'SV3@ejemplo.com'], NUEVA);
+    expect(stdout).not.toContain(NUEVA);
+    expect((await me(cookie)).status).toBe(401);
+    expect((await login('sv3@ejemplo.com')).status).toBe(401);
+    expect((await login('sv3@ejemplo.com', NUEVA)).status).toBe(200);
+    expect(await UserModel.findOne({ email: 'sv3@ejemplo.com' }).lean()).toMatchObject({ sessionVersion: 1 });
+  });
+
+  it('scripts/set-password.ts falla con contraseña corta o usuario inexistente, sin cambiar nada', async () => {
+    await expect(setPassword(['--email', 'duena@ejemplo.com'], 'corta')).rejects.toMatchObject({ code: 1 });
+    await expect(setPassword(['--email', 'nadie@ejemplo.com'], NUEVA)).rejects.toMatchObject({ code: 1 });
+    expect((await login('duena@ejemplo.com')).status).toBe(200);
+  });
+});
+
+describe('límite de login por cuenta y registro de fallos', () => {
+  const lines: string[] = [];
+  const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+  let app: TestContext['app'];
+  const send = (email: string, password = 'clave-equivocada') =>
+    request(app).post('/api/v1/auth/login').send({ email, password });
+
+  beforeAll(async () => {
+    app = createApp({
+      env: { ...ctx.env, LOGIN_RATE_LIMIT_MAX: 1000, LOGIN_ACCOUNT_RATE_LIMIT_MAX: 3 },
+      logger: pino({ level: 'info' }, { write: (l: string) => void lines.push(l) }),
+      redis: ctx.redis,
+    });
+    await usersService.createUser({ email: 'acct@ejemplo.com', name: 'A', role: 'owner', password: PASSWORD });
+  });
+
+  it('por defecto admite 20 fallos por ventana', () => {
+    expect(ctx.env.LOGIN_ACCOUNT_RATE_LIMIT_MAX).toBe(20);
+  });
+
+  it('los logins correctos no consumen cupo', async () => {
+    for (let i = 0; i < 6; i++) expect((await send('acct@ejemplo.com', PASSWORD)).status).toBe(200);
+  });
+
+  it('bloquea por cuenta (sin distinguir mayúsculas) igual exista o no, y no afecta a otras cuentas', async () => {
+    const run = async (email: string) => {
+      const out = [];
+      for (const e of [email, email.toUpperCase(), email, email]) {
+        const r = await send(e);
+        out.push({ status: r.status, error: { ...r.body.error, requestId: '' }, headers: Object.keys(r.headers).sort() });
+      }
+      return out;
+    };
+    const real = await run('acct@ejemplo.com');
+    const ghost = await run('fantasma@ejemplo.com');
+    expect(real.map((r) => r.status)).toEqual([401, 401, 401, 429]);
+    expect(real[3]?.error.code).toBe('RATE_LIMITED');
+    expect(ghost).toEqual(real);
+    expect((await send('acct@ejemplo.com', PASSWORD)).status).toBe(429);
+    expect((await send('duena@ejemplo.com', PASSWORD)).status).toBe(200);
+  });
+
+  it('cada fallo se registra con IP y hash del correo, nunca el correo ni la contraseña', () => {
+    const fails = lines.map((l) => JSON.parse(l)).filter((l) => l.msg === 'login fallido');
+    const mine = fails.filter((l) => l.emailHash === sha('acct@ejemplo.com'));
+    expect(mine.map((l) => l.code)).toEqual(['UNAUTHORIZED', 'UNAUTHORIZED', 'UNAUTHORIZED', 'RATE_LIMITED', 'RATE_LIMITED']);
+    expect(fails.filter((l) => l.emailHash === sha('fantasma@ejemplo.com'))).toHaveLength(4);
+    expect(fails.every((l) => typeof l.ip === 'string' && l.ip.length > 0)).toBe(true);
+    const all = lines.join('').toLowerCase();
+    for (const secret of ['acct@ejemplo.com', 'fantasma@ejemplo.com', 'clave-equivocada', PASSWORD]) {
+      expect(all).not.toContain(secret);
+    }
   });
 });
 

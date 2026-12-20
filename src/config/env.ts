@@ -77,6 +77,8 @@ const envSchema = z
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
     LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
+    /** Logins fallidos por cuenta y ventana, vengan de la IP que vengan. */
+    LOGIN_ACCOUNT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).default(25000),
     WORKER_QUEUES: z
       .string()
@@ -92,6 +94,8 @@ const envSchema = z
     EXPORT_DIR: z.string().min(1).default('./var/exports'),
     /** Horas de vigencia de un export `done` antes de caducar (410). */
     EXPORT_TTL_HOURS: z.coerce.number().int().min(1).default(1),
+    /** Exportaciones por usuario y hora. */
+    EXPORT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
     // --- Ingesta (F1; 01 §2.4 y 04 requisitos 6 y 7) ---
     /** Directorio temporal compartido API ↔ workers. Se crea con permisos 0700. En producción, fuera del repo. */
     UPLOAD_DIR: z.string().min(1).default('./var/uploads'),

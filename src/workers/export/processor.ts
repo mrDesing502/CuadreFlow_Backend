@@ -394,7 +394,7 @@ export function createExportProcessor(deps: ExportDeps): Processor {
       await removeFileQuietly(tmp).catch(() => undefined);
       const attempts = job.opts.attempts ?? 1;
       const last = err instanceof UnrecoverableError || job.attemptsMade + 1 >= attempts;
-      log.warn({ err: err instanceof Error ? err.message : String(err), last }, 'exportación fallida');
+      log.warn({ err, last }, 'exportación fallida');
       if (last) {
         const reason = err instanceof UnrecoverableError ? err.message : GENERIC_FAILURE;
         await exportsRepo.markFailedFinal(id, reason);
