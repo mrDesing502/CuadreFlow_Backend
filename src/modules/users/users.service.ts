@@ -34,6 +34,12 @@ export const usersService = {
     return toPublicUser(user);
   },
 
+  /** Cambia la contraseña y cierra todas las sesiones abiertas del usuario. null si no existe. */
+  async setPassword(input: { email: string; password: string }) {
+    const user = await usersRepo.setPasswordHash(input.email, await this.hashPassword(input.password));
+    return user ? toPublicUser(user) : null;
+  },
+
   /** Devuelve el usuario si las credenciales son válidas; null en cualquier otro caso. */
   async verifyCredentials(email: string, password: string): Promise<UserDoc | null> {
     const user = await usersRepo.findByEmailWithHash(email);

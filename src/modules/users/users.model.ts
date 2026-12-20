@@ -13,6 +13,8 @@ const userSchema = new Schema(
     passwordHash: { type: String, required: true, select: false },
     active: { type: Boolean, required: true, default: true },
     lastLoginAt: { type: Date },
+    // Sube al cambiar la contraseña: las sesiones creadas con otra versión dejan de valer. Sin campo = 0.
+    sessionVersion: { type: Number, required: true, default: 0 },
   },
   { timestamps: true, collection: 'users' },
 );

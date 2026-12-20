@@ -41,4 +41,14 @@ export const matchesRepo = {
   findById(businessId: string, id: string) {
     return MatchModel.findOne({ _id: id, businessId: new Types.ObjectId(businessId) }).lean<MatchDoc>().exec();
   },
+
+  /** IDs de un lado ocupados por matches activos de la corrida (solo proyección; índice parcial). */
+  async activeTxIds(businessId: string, runId: Types.ObjectId, source: 'bank' | 'sales'): Promise<Types.ObjectId[]> {
+    const field = source === 'bank' ? 'bankTxIds' : 'salesTxIds';
+    const rows = await MatchModel.find({ businessId: new Types.ObjectId(businessId), runId, active: true })
+      .select(field)
+      .lean<Pick<MatchDoc, 'bankTxIds' | 'salesTxIds'>[]>()
+      .exec();
+    return rows.flatMap((r) => r[field]);
+  },
 };

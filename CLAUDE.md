@@ -34,7 +34,7 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 - `src/app.ts` `createApp(deps)` sin listen · `src/server.ts` API · `src/worker.ts` workers.
 - `src/config/` `env.ts` (zod, único lector de `process.env`) y `logger.ts` (pino + `redact`).
 - `src/lib/http` (AppError, errorHandler, validate, requestId, CORS/Origin, rate limit), `lib/db`, `lib/queue` (ioredis, colas, payloads), `lib/shutdown.ts`.
-- `src/modules/<m>/` con capas `routes → controller → service → repo → model` (+ `schemas`, `__tests__`). Hoy: `auth`, `users`, `activity`, `templates`, `imports`, `transactions`, `periods` (API, cierre con arrastre y reapertura), `jobs`, `reconciliations`, `matches`, `alerts`, `aliases`, `settings`, `exports` (`POST /reconciliations/:id/exports`, `GET /exports/:id[/download]`).
+- `src/modules/<m>/` con capas `routes → controller → service → repo → model` (+ `schemas`, `__tests__`). Hoy: `auth`, `users`, `activity`, `templates`, `imports`, `transactions` (`GET /reconciliations/:id/transactions`: libres), `periods` (API, cierre con arrastre y reapertura), `jobs`, `reconciliations`, `matches`, `alerts` (`GET /reconciliations/:id/alerts`), `aliases`, `settings`, `exports` (`POST /reconciliations/:id/exports`, `GET /exports/:id[/download]`).
 - `src/lib/normalize/` normalizador GT puro (fechas → `day`, montos → centavos, referencias → `refText`/`refNums`, hashes). `src/lib/files/` subida (multer + UUID + SHA-256), magic bytes, pre-scan de zip, anti fórmulas.
 - `src/workers/normalize/` (parsers CSV/XLSX por streams + `processor.ts`), `src/workers/maintenance/`; `src/workers/export/` (xlsx/pdf de una corrida `done` con cursores `lean()` por lotes, `<id>.tmp` → `rename`); `processors.ts` los cablea. `maintenance` también caduca exports y limpia `EXPORT_DIR`.
 - `src/engine/` motor de matching **puro** (sin I/O): `engine.ts` (`runEngine`, generador por etapa: manual → P0 → P1–P3a → P3b → P4 → P5 → sobrantes), `context.ts` (índices, fecha hábil, sRef, tolerancias, netos), `score.ts`, `assign.ts` (greedy con elección mutua), `subsetSum.ts`, `alerts.ts`, `passes/`, `text/similarity.ts` (Jaro-Winkler + token-set propios), `settings.ts` (defaults). Tests en `src/engine/__tests__/`.
@@ -49,6 +49,8 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 - Toda entrada pasa por `validate({ body, query, params })` con zod; bodies con `.strict()`. Nada crudo hacia mongoose.
 - Deny-by-default: en `/api/v1` todo va detrás de `requireAuth` salvo `POST /auth/login`. Roles con `requireRole('owner')`.
 - Sesión: token opaco de 256 bits en cookie `__Host-cf_sid` (`HttpOnly; Secure; SameSite=Strict`); en Redis solo su SHA-256 (`cf:sess:*`).
+- `users.sessionVersion` ↔ `sv` de la sesión: `npm run user:password -- --email ...` cambia la contraseña, lo incrementa y cierra las sesiones abiertas.
+- Login limitado por IP (`LOGIN_RATE_LIMIT_MAX`) y por cuenta (`LOGIN_ACCOUNT_RATE_LIMIT_MAX`, solo fallos). En logs: IP y hash del correo; nunca el correo ni la query string.
 - `businessId` en todos los documentos y primero en los índices (excepción: `users.email`, único global para el login).
 - Jobs: payload solo con IDs (`lib/queue/queues.ts`), `jobId` determinista con `-` (BullMQ prohíbe `:`), idempotentes.
 - Con `sanitizeFilter` activo, los operadores construidos por el servidor van con `mongoose.trusted({...})`; BinData leído con `lean()` → `toBuffer()`.

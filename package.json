@@ -14,6 +14,7 @@
     "start": "node --env-file-if-exists=.env dist/server.js",
     "start:worker": "node --env-file-if-exists=.env dist/worker.js",
     "user:create": "tsx --env-file-if-exists=.env scripts/create-user.ts",
+    "user:password": "tsx --env-file-if-exists=.env scripts/set-password.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

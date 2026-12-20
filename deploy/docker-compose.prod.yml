@@ -1,0 +1,168 @@
+# Producción en un VPS (4 GB). Solo `web` publica puertos; mongo y redis viven en una red interna.
+# Uso: ver deploy/README.md. Los secretos salen de deploy/.env (nunca se sube a git).
+name: cuadreflow-prod
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+
+x-app-env: &app-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  TRUST_PROXY: "1"
+  CORS_ORIGINS: https://${SITE_ADDRESS:?falta SITE_ADDRESS}
+  MONGO_URI: mongodb://${MONGO_APP_USER:?falta MONGO_APP_USER}:${MONGO_APP_PASSWORD:?falta MONGO_APP_PASSWORD}@mongo:27017/${MONGO_APP_DB:-cuadreflow}?replicaSet=rs0&authSource=${MONGO_APP_DB:-cuadreflow}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?falta REDIS_PASSWORD}@redis:6379/0
+  UPLOAD_DIR: /data/uploads
+  EXPORT_DIR: /data/exports
+  SHUTDOWN_TIMEOUT_MS: "25000"
+  RATE_LIMIT_MAX: "1500"
+  NORMALIZE_CONCURRENCY: "1"
+
+x-app: &app
+  <<: *hardening
+  build: { context: .., dockerfile: Dockerfile }
+  image: cuadreflow-api:${IMAGE_TAG:-local}
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  stop_grace_period: 35s   # SHUTDOWN_TIMEOUT_MS (25 s) + margen
+  volumes:
+    - uploads:/data/uploads
+    - exports:/data/exports
+
+services:
+  web:
+    <<: *hardening
+    build:
+      context: ${WEB_CONTEXT:-../../CuadreFlow_Frontend}
+    image: cuadreflow-web:${IMAGE_TAG:-local}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?falta SITE_ADDRESS}
+      API_UPSTREAM: api:4000
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [public, edge]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 128m
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    <<: *app
+    command: ["node", "dist/src/server.js"]
+    environment:
+      <<: *app-env
+      PORT: "4000"
+      NODE_OPTIONS: --max-old-space-size=320
+    networks: [edge, back]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *app
+    command: ["node", "dist/src/worker.js"]
+    environment:
+      <<: *app-env
+      WORKER_QUEUES: normalize,match,export,maintenance
+      WORKER_HEALTH_PORT: "9464"
+      NODE_OPTIONS: --max-old-space-size=768
+    networks: [back]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9464/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  mongo:
+    <<: *hardening
+    image: mongo:7
+    # Genera el keyFile una vez y arranca mongod con --replSet rs0 --keyFile (ver docker/mongo).
+    entrypoint: ["bash", "/scripts/entrypoint.sh"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?falta MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?falta MONGO_ROOT_PASSWORD}
+      MONGO_APP_DB: ${MONGO_APP_DB:-cuadreflow}
+      MONGO_APP_USER: ${MONGO_APP_USER}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD}
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+      - ../docker/mongo/entrypoint.sh:/scripts/entrypoint.sh:ro
+      - ../docker/mongo/init-app-user.sh:/docker-entrypoint-initdb.d/10-init-app-user.sh:ro
+      - ./mongo-healthcheck.js:/scripts/healthcheck.js:ro
+    networks: [back]
+    mem_limit: 1g
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--file", "/scripts/healthcheck.js"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    stop_grace_period: 30s
+
+  redis:
+    <<: *hardening
+    image: redis:7
+    user: redis
+    # La contraseña va a un archivo de configuración en tmpfs: no aparece en la lista de procesos.
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077; printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf --appendonly yes --maxmemory 200mb --maxmemory-policy noeviction
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    tmpfs: ["/tmp"]
+    networks: [back]
+    mem_limit: 256m
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  public: {}                 # salida a Internet solo para web (ACME / Let's Encrypt)
+  edge: { internal: true }   # web <-> api
+  back: { internal: true }   # api, worker, mongo, redis: sin salida ni puertos
+
+volumes:
+  mongo-data:
+  mongo-config:
+  redis-data:
+  uploads:
+  exports:
+  caddy-data:
+  caddy-config:

@@ -6,6 +6,10 @@ import { createReconciliationBody, rerunBody, type CreateReconciliationBody } fr
 import { listMatchesQuery, manualMatchBody, type ListMatchesQuery, type ManualMatchBody } from '../matches/matches.schemas.js';
 import { matchesReviewService } from '../matches/matches.review.service.js';
 import { matchesService } from '../matches/matches.service.js';
+import { alertsService } from '../alerts/alerts.service.js';
+import { listAlertsQuery, type ListAlertsQuery } from '../alerts/alerts.schemas.js';
+import { transactionsService } from '../transactions/transactions.service.js';
+import { listFreeTxQuery, type ListFreeTxQuery } from '../transactions/transactions.schemas.js';
 import type { ReconciliationsService } from './reconciliations.service.js';
 
 const actor = (req: Request) => {
@@ -33,6 +37,12 @@ export function reconciliationsRoutes(service: ReconciliationsService): Router {
   const listMatches: RequestHandler = async (req, res) => {
     res.json({ data: await matchesService.listForReconciliation(actor(req).businessId, String(req.params.id), req.query as unknown as ListMatchesQuery) });
   };
+  const listAlerts: RequestHandler = async (req, res) => {
+    res.json({ data: await alertsService.listForReconciliation(actor(req).businessId, String(req.params.id), req.query as unknown as ListAlertsQuery) });
+  };
+  const listFree: RequestHandler = async (req, res) => {
+    res.json({ data: await transactionsService.listFree(actor(req).businessId, String(req.params.id), req.query as unknown as ListFreeTxQuery) });
+  };
   const createManual: RequestHandler = async (req, res) => {
     const a = actor(req);
     const out = await matchesReviewService.createManual({ ...a, requestId: String(req.id) }, String(req.params.id), req.body as ManualMatchBody);
@@ -40,6 +50,8 @@ export function reconciliationsRoutes(service: ReconciliationsService): Router {
   };
   r.post('/:id/matches', validate({ params: idParams, body: manualMatchBody }), createManual);
   r.get('/:id/matches', validate({ params: idParams, query: listMatchesQuery }), listMatches);
+  r.get('/:id/alerts', validate({ params: idParams, query: listAlertsQuery }), listAlerts);
+  r.get('/:id/transactions', validate({ params: idParams, query: listFreeTxQuery }), listFree);
   r.post('/', validate({ body: createReconciliationBody }), create);
   r.post('/:id/rerun', validate({ params: idParams, body: rerunBody }), rerun);
   r.get('/:id', validate({ params: idParams }), get);

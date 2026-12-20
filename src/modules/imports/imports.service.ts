@@ -11,7 +11,7 @@ import { dayToIso, suggestDateOrder } from '../../lib/normalize/dates.js';
 import { headerFingerprint, sanitizeFileName } from '../../lib/normalize/text.js';
 import { jobIds } from '../../lib/queue/queues.js';
 import { resolveColumns } from '../../workers/normalize/parsers/applyTemplate.js';
-import { cellToText, isEmptyRow, type Cell } from '../../workers/normalize/parsers/types.js';
+import { cellToText, DEFAULT_LIMITS, isEmptyRow, type Cell, type ParserLimits } from '../../workers/normalize/parsers/types.js';
 import { openRows } from '../../workers/normalize/rows.js';
 import { periodsRepo } from '../periods/periods.repo.js';
 import type { TemplateDoc } from '../templates/templates.model.js';
@@ -20,9 +20,12 @@ import { toSnapshot } from '../templates/templates.service.js';
 import type { ImportDoc } from './imports.model.js';
 import { importsRepo } from './imports.repo.js';
 import type { CreateImportBody, PreviewQuery } from './imports.schemas.js';
+import { createGate, type Gate } from './previewGate.js';
 
 export interface ImportsDeps {
   normalizeQueue?: Pick<Queue, 'add'>;
+  /** Cupo de vistas previas (una a la vez por proceso); se puede inyectar en tests. */
+  previewGate?: Gate;
 }
 
 interface Actor {
@@ -32,6 +35,14 @@ interface Actor {
 
 const PREVIEW_ROWS = 20;
 const PREVIEW_SCAN_ROWS = 80;
+const PREVIEW_WAIT_MS = 3_000;
+/**
+ * Tope de descompresión solo de la vista previa (el worker conserva los 150 MB). Medido con la
+ * demo de 50 000 filas (sharedStrings de ~5 MB, hoja de ~10 MB; la vista previa solo lee la cabeza
+ * de la hoja): sobra margen y acota el heap del API.
+ */
+const PREVIEW_MAX_UNCOMPRESSED = 40 * 1024 * 1024;
+const PREVIEW_LIMITS: ParserLimits = { ...DEFAULT_LIMITS, maxUncompressedBytes: PREVIEW_MAX_UNCOMPRESSED };
 
 /** Error de datos del archivo → HTTP. */
 function toHttp(err: unknown): never {
@@ -82,6 +93,7 @@ export function toPublicImport(i: ImportDoc) {
 }
 
 export function createImportsService(deps: ImportsDeps) {
+  const previewGate = deps.previewGate ?? createGate({ waitMs: PREVIEW_WAIT_MS });
   return {
     /** POST /imports: valida, registra el import (índice único = archivo duplicado) y encola. */
     async create(actor: Actor, file: UploadedFile, body: CreateImportBody, requestId?: string) {
@@ -160,13 +172,18 @@ export function createImportsService(deps: ImportsDeps) {
       }
 
       const rows: Cell[][] = [];
+      const release = await previewGate.acquire();
       try {
         const only = q.templateId && candidates[0] ? toSnapshot(candidates[0]) : undefined;
-        const it = await openRows(file.path, {
-          fileType: type,
-          sheet: only?.sheet ?? null,
-          parse: only?.parse ?? { dateFormat: 'dd/MM/yyyy', decimalSep: '.', thousandsSep: ',', signMode: 'signed' },
-        });
+        const it = await openRows(
+          file.path,
+          {
+            fileType: type,
+            sheet: only?.sheet ?? null,
+            parse: only?.parse ?? { dateFormat: 'dd/MM/yyyy', decimalSep: '.', thousandsSep: ',', signMode: 'signed' },
+          },
+          PREVIEW_LIMITS,
+        );
         for await (const r of it) {
           if (isEmptyRow(r.cells)) continue;
           rows.push(r.cells);
@@ -174,7 +191,16 @@ export function createImportsService(deps: ImportsDeps) {
         }
       } catch (err) {
         if (err instanceof AppError) throw err;
+        if (err instanceof DataError && err.code === 'ZIP_LIMIT') {
+          throw new AppError(
+            413,
+            'FILE_TOO_LARGE',
+            'El archivo es demasiado grande al descomprimirlo (máximo 40 MB). Divídelo en archivos más pequeños.',
+          );
+        }
         return toHttp(err);
+      } finally {
+        release();
       }
 
       // Autodetección: huella de los encabezados en la fila que indica cada plantilla.

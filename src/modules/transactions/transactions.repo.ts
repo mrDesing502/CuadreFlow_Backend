@@ -1,4 +1,4 @@
-import mongoose, { type Types } from 'mongoose';
+import mongoose, { type QueryFilter, type Types } from 'mongoose';
 import { TransactionModel, type TransactionDoc } from './transactions.model.js';
 import { toBuffer } from '../../lib/db/mongo.js';
 
@@ -92,6 +92,46 @@ export const transactionsRepo = {
       if (!out.has(key)) out.set(key, t._id);
     }
     return out;
+  },
+
+  /**
+   * Libres de un lado: de los imports de la corrida y fuera de `occupied`. Orden (day, _id) con
+   * `after` = último (d, i). `q` es subcadena sin distinguir mayúsculas (regex escapada) y,
+   * si es un monto, también el monto exacto en valor absoluto.
+   */
+  listFree(
+    p: { businessId: string; periodId: Types.ObjectId; importIds: Types.ObjectId[]; source: 'bank' | 'sales'; occupied: Types.ObjectId[]; q?: string; amountCents?: number | null; limit: number },
+    after?: { d: number; i: string },
+  ) {
+    const and: QueryFilter<TransactionDoc>[] = [];
+    if (p.occupied.length) and.push({ _id: mongoose.trusted({ $nin: p.occupied }) });
+    if (p.q) {
+      const re = new RegExp(p.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const or: QueryFilter<TransactionDoc>[] = [{ refRaw: re }, { description: re }];
+      if (p.amountCents != null) or.push({ amountCents: mongoose.trusted({ $in: [p.amountCents, -p.amountCents] }) });
+      and.push({ $or: or });
+    }
+    if (after) {
+      and.push({
+        $or: [
+          { day: mongoose.trusted({ $gt: after.d }) },
+          { day: after.d, _id: mongoose.trusted({ $gt: new mongoose.Types.ObjectId(after.i) }) },
+        ],
+      });
+    }
+    const filter: QueryFilter<TransactionDoc> = {
+      businessId: new mongoose.Types.ObjectId(p.businessId),
+      periodId: p.periodId,
+      source: p.source,
+      importId: mongoose.trusted({ $in: p.importIds }),
+    };
+    if (and.length) filter.$and = and;
+    return TransactionModel.find(filter)
+      .select('-contentHash -rowHash -refNums -refSig -refText -counterparty')
+      .sort({ day: 1, _id: 1 })
+      .limit(p.limit + 1)
+      .lean<TransactionDoc[]>()
+      .exec();
   },
 
   async deleteByImport(importId: Types.ObjectId): Promise<number> {
