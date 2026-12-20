@@ -9,7 +9,7 @@ Backend de **CuadreFlow**, un sistema de **conciliación bancaria** para negocio
 > | Repositorio             | Descripción                                                                                              | Enlace                                              |
 > | ----------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 > | **Backend** (este repo) | API Express, workers de cola, motor de matching, generador de datos demo y pruebas                       | https://github.com/mrDesing502/CuadreFlow_Backend   |
-> | **Frontend**            | `CuadreFlow_Frontend`: aún sin repositorio publicado en GitHub; su desarrollo está en pausa por ahora    | Sin repositorio publicado                           |
+> | **Frontend**            | Aplicación web: carga de archivos, revisión, alertas, exportación y cierre de mes                        | https://github.com/mrDesing502/CuadreFlow_Frontend  |
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-43853D?style=for-the-badge&logo=node.js&logoColor=white)
@@ -385,6 +385,8 @@ Todas las rutas de negocio cuelgan de `/api/v1`. Salvo `POST /auth/login`, todo 
 | `POST`   | `/api/v1/reconciliations/:id/rerun`   | Reejecuta el motor como corrida nueva                                | Sesión                |
 | `GET`    | `/api/v1/reconciliations/:id/matches` | Lista los matches de la corrida activa (paginación por cursor)       | Sesión                |
 | `POST`   | `/api/v1/reconciliations/:id/matches` | Crea un match manual                                                 | Sesión                |
+| `GET`    | `/api/v1/reconciliations/:id/alerts`  | Lista las alertas de la corrida activa, con filtros y cursor         | Sesión                |
+| `GET`    | `/api/v1/reconciliations/:id/transactions` | Lista los movimientos sin pareja, con búsqueda y cursor              | Sesión                |
 | `POST`   | `/api/v1/reconciliations/:id/exports` | Solicita una exportación (`xlsx` o `pdf`)                            | Sesión                |
 | `GET`    | `/api/v1/matches/:id`                 | Detalle de un match                                                  | Sesión                |
 | `PATCH`  | `/api/v1/matches/:id`                 | Confirma, rechaza o reempareja (con `version`)                       | Sesión                |

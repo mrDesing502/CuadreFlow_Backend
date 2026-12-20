@@ -1,7 +1,7 @@
 # PLAN — CuadreFlow_Backend
 
 Objetivo: API Node + Express + TS que normaliza por streams los archivos de banco y ventas, concilia con BullMQ + Redis y fuzzy matching, y expone revisión, alertas, períodos y exportación.
-Diseño: `docs/superpowers/specs/2026-12-15-cuadreflow-design.md`. **Decisiones vigentes: `docs/analisis/00-decisiones.md`** (prevalecen sobre la spec). Frontend en pausa: `../CuadreFlow_Frontend`.
+Diseño: `docs/superpowers/specs/2026-12-15-cuadreflow-design.md`. **Decisiones vigentes: `docs/analisis/00-decisiones.md`** (prevalecen sobre la spec). Frontend: `../CuadreFlow_Frontend` (https://github.com/mrDesing502/CuadreFlow_Frontend).
 
 ## F0 — Fundaciones (ver 01 §1–4 y 04, requisitos 1–5, 8, 9 y 11)
 - [x] `git init`, `.gitignore`, `package.json` (ESM, Node 20+), TS estricto, tsx, eslint
