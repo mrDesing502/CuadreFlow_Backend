@@ -90,7 +90,7 @@ export function createApp({
   queues,
   storage = createStorages(env),
   // Mismo prefijo que `storage.uploads` de Blob: la clave subida es la que lee `localCopy`.
-  directUploads = env.STORAGE_DRIVER === 'blob' && env.BLOB_READ_WRITE_TOKEN
+  directUploads = env.STORAGE_DRIVER === 'blob'
     ? new BlobDirectUploads('uploads', env.BLOB_READ_WRITE_TOKEN)
     : undefined,
   isShuttingDown = () => false,

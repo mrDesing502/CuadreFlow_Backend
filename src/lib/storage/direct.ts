@@ -1,17 +1,23 @@
-import { BlobNotFoundError, head } from '@vercel/blob';
-import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
+import { BlobNotFoundError, head, issueSignedToken, parseStoreIdFromDelegationToken, presignUrl } from '@vercel/blob';
+import { blobAuth } from './blobAuth.js';
 import { assertKey } from './types.js';
 
 /** Permiso para que el navegador suba UN objeto, con la ruta fijada por el servidor. */
 export interface DirectUploadGrant {
   pathname: string;
-  clientToken: string;
+  /** URL prefirmada: quien la tenga puede subir ese objeto hasta `validUntil`. */
+  uploadUrl: string;
+  method: 'PUT';
+  /** Cabeceras que el navegador debe enviar en el PUT (sin secretos). */
+  headers: Record<string, string>;
   validUntil: number;
 }
 
 export interface DirectUploadLimits {
   maxBytes: number;
   contentTypes: string[];
+  /** Tipo declarado del archivo que se va a subir. */
+  contentType: string;
   ttlSec: number;
 }
 
@@ -27,11 +33,14 @@ export interface DirectUploads {
   stat(key: string): Promise<{ size: number; contentType: string } | null>;
 }
 
-/** Vercel Blob: token de cliente firmado con el token RW, limitado a un pathname, tamaño, tipos y tiempo. */
+/** Versión de la API de Blob que usa el SDK (`x-api-version`). */
+const BLOB_API_VERSION = '13';
+
+/** Vercel Blob: URL de PUT prefirmada, limitada a un pathname, tamaño, tipos y tiempo (token RW u OIDC). */
 export class BlobDirectUploads implements DirectUploads {
   constructor(
     private readonly prefix: string,
-    private readonly token: string,
+    private readonly token?: string,
   ) {}
 
   private pathname(key: string): string {
@@ -52,23 +61,37 @@ export class BlobDirectUploads implements DirectUploads {
   async grant(key: string, limits: DirectUploadLimits): Promise<DirectUploadGrant> {
     const pathname = this.pathname(key);
     const validUntil = Date.now() + limits.ttlSec * 1000;
-    const clientToken = await generateClientTokenFromReadWriteToken({
-      token: this.token,
+    const constraints = { maximumSizeInBytes: limits.maxBytes, allowedContentTypes: limits.contentTypes };
+    const signed = await issueSignedToken({
       pathname,
-      maximumSizeInBytes: limits.maxBytes,
-      allowedContentTypes: limits.contentTypes,
+      operations: ['put'],
       validUntil,
+      ...constraints,
+      ...blobAuth(this.token),
+    });
+    const { presignedUrl } = await presignUrl(signed, {
+      operation: 'put',
+      pathname,
+      validUntil,
+      access: 'private',
+      ...constraints,
       addRandomSuffix: false,
       allowOverwrite: false,
       // Si nunca se registra, el propio Blob lo borra (el barrido de `maintenance` solo mira UUID).
       ttlDays: 1,
     });
-    return { pathname, clientToken, validUntil };
+    const headers = {
+      'x-api-version': BLOB_API_VERSION,
+      'x-content-type': limits.contentType,
+      'x-vercel-blob-access': 'private',
+      'x-vercel-blob-store-id': parseStoreIdFromDelegationToken(signed.delegationToken),
+    };
+    return { pathname, uploadUrl: presignedUrl, method: 'PUT', headers, validUntil };
   }
 
   async stat(key: string): Promise<{ size: number; contentType: string } | null> {
     try {
-      const b = await head(this.pathname(key), { token: this.token });
+      const b = await head(this.pathname(key), blobAuth(this.token));
       return { size: b.size, contentType: b.contentType };
     } catch (err) {
       if (err instanceof BlobNotFoundError) return null;

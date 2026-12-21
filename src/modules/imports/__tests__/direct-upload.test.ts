@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import type * as BlobSdk from '@vercel/blob';
-import { getPayloadFromClientToken } from '@vercel/blob/client';
+import { issueSignedToken } from '@vercel/blob';
 import { pino } from 'pino';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,6 +44,15 @@ vi.mock('@vercel/blob', async (importOriginal) => {
       blobs.delete(pathname);
     }),
     list: vi.fn(async () => ({ blobs: [], hasMore: false })),
+    // Delegación falsa con el formato real; `presignUrl` es el del SDK.
+    issueSignedToken: vi.fn(async (o: { pathname: string; operations: string[]; validUntil: number }) => {
+      const payload = Buffer.from(JSON.stringify({ storeId: 'store_tiendaprueba', ...o, token: undefined }));
+      return {
+        delegationToken: `${payload.toString('base64url')}.firma`,
+        clientSigningToken: 'firma-de-prueba',
+        validUntil: o.validUntil,
+      };
+    }),
   };
 });
 
@@ -180,26 +189,45 @@ describe('POST /imports/direct/token', () => {
     expect(tpl.status).toBe(422); // plantilla CSV con archivo .xlsx
   });
 
-  it('firma un permiso de un solo objeto: ruta fijada por el servidor, 20 MB, tipos y 5 min', async () => {
-    const before = Date.now();
-    const res = await askToken(owner.cookie);
-    expect(res.status).toBe(201);
-    const period = await PeriodModel.findOne({ businessId: owner.businessId, key: '2026-12' }).lean().orFail();
-    const { pathname, clientToken, validUntil, maximumSizeInBytes } = res.body.data;
-    expect(pathname).toMatch(new RegExp(`^uploads/d-${owner.userId}-${period._id.toString()}-[0-9a-f-]{36}\\.csv$`));
-    expect(maximumSizeInBytes).toBe(20 * 1024 * 1024);
-    expect(clientToken).toMatch(/^vercel_blob_client_tiendaprueba_/);
-    const payload = getPayloadFromClientToken(clientToken);
-    expect(payload).toMatchObject({
-      pathname,
-      maximumSizeInBytes: 20 * 1024 * 1024,
-      addRandomSuffix: false,
-      allowOverwrite: false,
-      ttlDays: 1,
-      validUntil,
+  it.each([
+    ['con token RW', RW_TOKEN],
+    ['con OIDC (sin token)', undefined],
+  ])('URL de PUT de un solo objeto %s: ruta del servidor, 20 MB, tipos, 5 min, sin sobrescribir', async (_n, rw) => {
+    const app = createApp({
+      env: ctx.env,
+      logger: log,
+      redis: ctx.redis,
+      queues: ctx.queues,
+      directUploads: new BlobDirectUploads('uploads', rw),
     });
-    expect(payload.allowedContentTypes).toContain('text/csv');
-    expect(payload.allowedContentTypes).not.toContain('application/x-msdownload');
+    vi.mocked(issueSignedToken).mockClear();
+    const before = Date.now();
+    const res = await askToken(owner.cookie, tokenBody(), app);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const period = await PeriodModel.findOne({ businessId: owner.businessId, key: '2026-12' }).lean().orFail();
+    const { pathname, uploadUrl, method, headers, validUntil } = res.body.data;
+    expect(Object.keys(res.body.data).sort()).toEqual(['headers', 'method', 'pathname', 'uploadUrl', 'validUntil']);
+    expect(pathname).toMatch(new RegExp(`^uploads/d-${owner.userId}-${period._id.toString()}-[0-9a-f-]{36}\\.csv$`));
+    expect(method).toBe('PUT');
+    expect(headers).toEqual({
+      'x-api-version': '13',
+      'x-content-type': 'text/csv',
+      'x-vercel-blob-access': 'private',
+      'x-vercel-blob-store-id': 'tiendaprueba',
+    });
+    const url = new URL(uploadUrl as string);
+    expect(`${url.origin}${url.pathname}`).toBe('https://vercel.com/api/blob/');
+    expect(url.searchParams.get('pathname')).toBe(pathname);
+    expect(url.searchParams.get('vercel-blob-maximum-size-in-bytes')).toBe(String(20 * 1024 * 1024));
+    expect(url.searchParams.get('vercel-blob-allow-overwrite')).toBe('false');
+    expect(url.searchParams.get('vercel-blob-add-random-suffix')).toBe('false');
+    expect(url.searchParams.get('vercel-blob-ttl-days')).toBe('1');
+    expect(url.searchParams.get('vercel-blob-allowed-content-types')).toContain('text/csv');
+    expect(url.searchParams.get('vercel-blob-allowed-content-types')).not.toContain('application/x-msdownload');
+    expect(issueSignedToken).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname, operations: ['put'], validUntil, maximumSizeInBytes: 20 * 1024 * 1024 }),
+    );
+    expect(vi.mocked(issueSignedToken).mock.calls[0]?.[0].token).toBe(rw);
     expect(validUntil).toBeGreaterThan(before);
     expect(validUntil).toBeLessThanOrEqual(Date.now() + 5 * 60_000);
     expect(JSON.stringify(res.body)).not.toContain('secreto-de-prueba');

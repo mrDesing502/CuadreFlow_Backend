@@ -16,7 +16,7 @@ import { resolveOpenPeriod, resolveTemplate, type Actor, type ImportsService } f
  * (4,5 MB) sin subir el máximo de 20 MB.
  *
  * 1. `token`: el servidor fija la ruta `uploads/d-{userId}-{periodId}-{uuid}.{ext}` y firma un
- *    permiso de un solo objeto (tamaño, tipos y 5 min). El navegador no elige la ruta.
+ *    URL de PUT de un solo objeto (tamaño, tipos y 5 min). El navegador no elige la ruta.
  * 2. `register`: comprueba que la ruta es del usuario y del período, la reclama una sola vez,
  *    confirma tamaño y tipo con `head`, la descarga y pasa por `imports.create` (mismas revisiones de
  *    magic bytes, macros y zip bomb que el multipart). Si se rechaza, el blob se borra.
@@ -94,8 +94,12 @@ export function createDirectImportsService(deps: DirectImportsDeps) {
       await resolveTemplate(actor, body, type);
       const period = await resolveOpenPeriod(actor, body);
       const key = `d-${actor.userId}-${period._id.toString()}-${randomUUID()}.${type}`;
-      const grant = await d.grant(key, { maxBytes, contentTypes: ALLOWED_TYPES, ttlSec: TOKEN_TTL_SEC });
-      return { ...grant, maximumSizeInBytes: maxBytes, allowedContentTypes: ALLOWED_TYPES };
+      return d.grant(key, {
+        maxBytes,
+        contentTypes: ALLOWED_TYPES,
+        contentType: baseType(body.contentType),
+        ttlSec: TOKEN_TTL_SEC,
+      });
     },
 
     /** POST /imports/direct: registra (una sola vez) lo subido con el permiso y lo encola. */
