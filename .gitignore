@@ -9,3 +9,5 @@ var/
 *.log
 .DS_Store
 demo-data/
+.vercel/
+/public/

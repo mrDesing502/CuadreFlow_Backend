@@ -20,5 +20,5 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "scripts", "test", "vitest.config.ts", "eslint.config.js"]
+  "include": ["api", "src", "scripts", "test", "vitest.config.ts", "eslint.config.js"]
 }

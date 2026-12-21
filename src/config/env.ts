@@ -165,10 +165,15 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   return r.data;
 }
 
+/** Lee el entorno del proceso; lanza EnvError (serverless: la siguiente invocación reintenta). */
+export function readEnv(): Env {
+  return parseEnv(process.env);
+}
+
 /** Carga el entorno del proceso; si falla, escribe el motivo y sale con código 1. */
 export function loadEnv(): Env {
   try {
-    return parseEnv(process.env);
+    return readEnv();
   } catch (err) {
     if (err instanceof EnvError) {
       process.stderr.write(`${err.message}\n`);

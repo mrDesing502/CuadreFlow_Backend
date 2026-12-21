@@ -1,0 +1,13 @@
+/.env
+/.env.*
+/dist
+/var
+/coverage
+/demo-data
+/test
+/docs
+/deploy
+/docker
+/scripts
+**/__tests__
+**/*.test.ts
