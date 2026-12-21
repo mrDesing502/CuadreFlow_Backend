@@ -1,10 +1,10 @@
-import type { Processor, Queue } from 'bullmq';
+import type { Processor } from 'bullmq';
 import type { Logger } from 'pino';
 import type { Storage } from '../../lib/storage/index.js';
 import { closePeriod } from '../../modules/periods/periods.close.js';
 import { purgeRetention } from '../../modules/periods/periods.purge.js';
 import { periodsRepo } from '../../modules/periods/periods.repo.js';
-import { jobIds } from '../../lib/queue/queues.js';
+import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
 import { exportsRepo } from '../../modules/exports/exports.repo.js';
 import { importsRepo } from '../../modules/imports/imports.repo.js';
 import { transactionsRepo } from '../../modules/transactions/transactions.repo.js';
@@ -19,15 +19,15 @@ const IN_FLIGHT_GRACE_MS = 15 * 60_000;
 export interface MaintenanceDeps {
   log: Logger;
   uploads: Storage;
-  normalizeQueue: Pick<Queue, 'getJob'>;
+  normalizeQueue: Pick<JobQueue, 'getJob'>;
   /** Para reencolar cierres atascados; sin ella el barrido no los reanuda. */
-  maintenanceQueue?: Pick<Queue, 'getJob' | 'add'>;
+  maintenanceQueue?: Pick<JobQueue, 'getJob' | 'add'>;
   orphanHours: number;
   staleHours: number;
   /** F5: barrido de exportaciones; sin `exports` no se hace. */
   exports?: Storage;
   exportTtlHours?: number;
-  exportQueue?: Pick<Queue, 'getJob'>;
+  exportQueue?: Pick<JobQueue, 'getJob'>;
   now?: () => number;
 }
 

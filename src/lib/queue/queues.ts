@@ -49,6 +49,23 @@ export const jobIds = {
 
 export type Queues = Record<QueueName, Queue>;
 
+/** Lo que usan los servicios y `maintenance` de un trabajo, con BullMQ o `inline`. */
+export interface JobLike {
+  progress: unknown;
+  attemptsMade: number;
+  finishedOn?: number;
+  getState(): Promise<string>;
+  remove(): Promise<unknown>;
+}
+
+/** Contrato mínimo común: lo cumplen `Queue` de BullMQ y las colas de `inline.ts`. */
+export interface JobQueue {
+  add(name: string, data: unknown, opts?: { jobId?: string }): Promise<unknown>;
+  getJob(id: string): Promise<JobLike | undefined>;
+}
+
+export type JobQueues = Record<QueueName, JobQueue>;
+
 export function createQueues(connection: ConnectionOptions): Queues {
   const entries = QUEUE_NAMES.map(
     (name) => [name, new Queue(name, { connection, defaultJobOptions: defaultJobOptions[name] })] as const,

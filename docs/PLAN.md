@@ -68,8 +68,10 @@ Objetivo: API en Vercel Functions con MongoDB Atlas M0, Upstash Redis y Vercel B
   - Hecho (71f5843, f64b830). Rutas `POST /api/v1/imports/direct/token` (201; ruta fijada por el servidor `uploads/d-{userId}-{periodId}-{uuid}.{ext}`, token 5 min, 20 MB, sin sobrescribir, ttlDays 1) y `POST /api/v1/imports/direct` (202; prefijo de usuario/periodo, una sola vez con SET NX en Redis → 409, head 413/415, mismo `imports.create`; un 4xx borra el blob). Con disco: 409 `DIRECT_UPLOAD_DISABLED`.
   - Descarga: 302 a enlace firmado (solo get, 60 s, `Cache-Control: no-store`); `Location` excluido de los logs.
   - Pendiente: el registro vuelve a escribir el archivo como `uploads/{uuid}` (valorar `copy` de Blob); el store debe crearse privado (la API no lo impide; revisar en V4.2); probar contra Blob real; el frontend pone el nombre del archivo descargado y su CSP debe permitir `*.private.blob.vercel-storage.com`.
-- [ ] V2.1 Ejecutar normalizar, conciliar y exportar en proceso con `waitUntil` en lugar de BullMQ; el estado del trabajo vive en Mongo.
-- [ ] V2.2 `GET /jobs/:id` lee solo de Mongo.
+- [x] V2.1 Ejecutar normalizar, conciliar y exportar en proceso con `waitUntil` en lugar de BullMQ; el estado del trabajo vive en Mongo.
+- [x] V2.2 `GET /jobs/:id` lee solo de Mongo.
+  - Hecho (2026-12-21). `JOB_DRIVER=bullmq|inline` (por defecto `bullmq`). `inline`: `src/lib/queue/inline.ts` ejecuta el procesador en el proceso (`waitUntil`), un solo intento; estado en `jobruns` (TTL 7 días, sin `businessId`: solo infraestructura, el acceso se valida en el recurso). Latido cada 20 s y con el progreso; sin latido 2 min → `unknown`. `GET /jobs/:id` sin cambios de contrato; `worker.ts` sale si `inline`.
+  - Pendiente para V2.3: el cron (con `inline` no hay barrido ni purga); las corridas `match` cortadas quedan `queued/running` y bloquean el período (maintenance no las barre); sin límite de concurrencia en `inline`; fijar `maxDuration` (V3).
 - [ ] V2.3 `POST /api/cron` protegida con `CRON_SECRET` (Bearer): barrido de maintenance, cierres colgados, exports vencidos y purga por retención; retoma trabajos cortados.
 - [ ] V2.4 Medir la conciliación de un mes grande frente a `maxDuration`; si se acerca, dividirla en partes reanudables.
 - [ ] V3.1 `api/index.ts` que reutiliza `createApp` y la conexión a Mongo entre invocaciones; `vercel.json` con `maxDuration` y el cron diario.

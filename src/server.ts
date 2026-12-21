@@ -3,7 +3,9 @@ import { loadEnv } from './config/env.js';
 import { createLogger } from './config/logger.js';
 import { connectMongo, disconnectMongo } from './lib/db/mongo.js';
 import { createRedis } from './lib/queue/redis.js';
-import { closeQueues, createQueues } from './lib/queue/queues.js';
+import { closeQueues, createQueues, type JobQueues } from './lib/queue/queues.js';
+import { createInlineQueues } from './lib/queue/inline.js';
+import { createProcessors } from './workers/processors.js';
 import { createShutdown } from './lib/shutdown.js';
 import { createApp } from './app.js';
 import { createStorages } from './lib/storage/index.js';
@@ -21,10 +23,29 @@ const storage = createStorages(env);
 await storage.init();
 await seedSystemTemplates();
 const redis = createRedis(env.REDIS_URL);
-const bullConnection = createRedis(env.REDIS_URL, { forBullmq: true });
-const queues = createQueues(bullConnection);
 
-const app = createApp({ env, logger, redis, queues, storage, isShuttingDown: () => shuttingDown });
+/** BullMQ (con su conexión) o ejecución en este proceso con estado en Mongo. */
+function createJobRuntime(): { queues: JobQueues; close: () => Promise<void> } {
+  if (env.JOB_DRIVER === 'inline') {
+    const inline = createInlineQueues({
+      factory: (queues) => createProcessors(logger, { env, queues, storage }),
+      log: logger,
+    });
+    return { queues: inline, close: () => inline.drain() };
+  }
+  const connection = createRedis(env.REDIS_URL, { forBullmq: true });
+  const queues = createQueues(connection);
+  return {
+    queues,
+    close: async () => {
+      await closeQueues(queues);
+      await connection.quit();
+    },
+  };
+}
+const jobs = createJobRuntime();
+
+const app = createApp({ env, logger, redis, queues: jobs.queues, storage, isShuttingDown: () => shuttingDown });
 const server = createServer(app);
 server.listen(env.PORT, () => logger.info({ port: env.PORT }, 'API escuchando'));
 
@@ -36,8 +57,8 @@ shutdown.register('http', async () => {
   server.closeIdleConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
-shutdown.register('queues', () => closeQueues(queues));
+shutdown.register('queues', jobs.close);
 shutdown.register('redis', async () => {
-  await Promise.all([redis.quit(), bullConnection.quit()]);
+  await redis.quit();
 });
 shutdown.register('mongo', disconnectMongo);

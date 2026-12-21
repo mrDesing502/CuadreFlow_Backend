@@ -89,6 +89,9 @@ const envSchema = z
     NORMALIZE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
     MATCH_CONCURRENCY: z.coerce.number().int().min(1).default(1),
     EXPORT_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+    // --- Trabajos (V2) ---
+    /** `bullmq`: cola en Redis y `worker.ts`. `inline`: dentro del proceso de la API (Vercel). */
+    JOB_DRIVER: z.enum(['bullmq', 'inline']).default('bullmq'),
     // --- Almacenamiento de archivos (V1) ---
     /** `disk`: UPLOAD_DIR y EXPORT_DIR. `blob`: Vercel Blob (exige BLOB_READ_WRITE_TOKEN). */
     STORAGE_DRIVER: z.enum(['disk', 'blob']).default('disk'),

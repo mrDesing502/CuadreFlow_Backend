@@ -1,8 +1,7 @@
 import type { Readable } from 'node:stream';
 import { Types } from 'mongoose';
-import type { Queue } from 'bullmq';
 import { Errors } from '../../lib/http/errors.js';
-import { jobIds } from '../../lib/queue/queues.js';
+import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
 import type { Storage } from '../../lib/storage/index.js';
 import { activityService } from '../activity/activity.service.js';
 import { periodsRepo } from '../periods/periods.repo.js';
@@ -12,7 +11,7 @@ import { exportsRepo } from './exports.repo.js';
 import type { CreateExportBody } from './exports.schemas.js';
 
 export interface ExportsDeps {
-  exportQueue?: Pick<Queue, 'add'>;
+  exportQueue?: Pick<JobQueue, 'add'>;
   exports: Storage;
 }
 

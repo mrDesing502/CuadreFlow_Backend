@@ -20,7 +20,7 @@ import { loginEmailHash, requireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthController } from './modules/auth/auth.controller.js';
 import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
-import type { Queues } from './lib/queue/queues.js';
+import type { JobQueues } from './lib/queue/queues.js';
 import { singleFileUpload } from './lib/files/upload.js';
 import { createStorages, type Storages } from './lib/storage/index.js';
 import { BlobDirectUploads, type DirectUploads } from './lib/storage/direct.js';
@@ -64,8 +64,8 @@ export interface AppDeps {
   env: AppEnv;
   logger: Logger;
   redis: Redis;
-  /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
-  queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance' | 'export'>;
+  /** Colas BullMQ o `inline`. Sin ellas, las rutas que encolan responden 503. */
+  queues?: Pick<JobQueues, 'normalize' | 'match' | 'maintenance' | 'export'>;
   /** Almacén de subidas y exportaciones; por defecto, el que indique `env`. */
   storage?: Storages;
   /** Subida directa del navegador; por defecto, Vercel Blob si STORAGE_DRIVER=blob (con disco, ninguna). */

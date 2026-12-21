@@ -1,7 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { Types } from 'mongoose';
 import { toBuffer } from '../../lib/db/mongo.js';
-import type { Queue } from 'bullmq';
 import { DataError } from '../../lib/files/errors.js';
 import { sniffFile } from '../../lib/files/sniff.js';
 import { prescanXlsx } from '../../lib/files/zipScan.js';
@@ -10,7 +9,7 @@ import { declaredFileType } from '../../lib/files/upload.js';
 import { AppError, Errors } from '../../lib/http/errors.js';
 import { dayToIso, suggestDateOrder } from '../../lib/normalize/dates.js';
 import { headerFingerprint, sanitizeFileName } from '../../lib/normalize/text.js';
-import { jobIds } from '../../lib/queue/queues.js';
+import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
 import type { Storage } from '../../lib/storage/index.js';
 import { resolveColumns } from '../../workers/normalize/parsers/applyTemplate.js';
 import { cellToText, DEFAULT_LIMITS, isEmptyRow, type Cell, type ParserLimits } from '../../workers/normalize/parsers/types.js';
@@ -25,7 +24,7 @@ import type { CreateImportBody, PreviewQuery } from './imports.schemas.js';
 import { createGate, type Gate } from './previewGate.js';
 
 export interface ImportsDeps {
-  normalizeQueue?: Pick<Queue, 'add'>;
+  normalizeQueue?: Pick<JobQueue, 'add'>;
   uploads: Storage;
   /** Cupo de vistas previas (una a la vez por proceso); se puede inyectar en tests. */
   previewGate?: Gate;

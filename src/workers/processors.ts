@@ -1,7 +1,7 @@
 import type { Processor } from 'bullmq';
 import type { Logger } from 'pino';
 import type { Env, QueueName } from '../config/env.js';
-import type { Queues } from '../lib/queue/queues.js';
+import type { JobQueues } from '../lib/queue/queues.js';
 import type { Storages } from '../lib/storage/index.js';
 import { createNormalizeProcessor } from './normalize/processor.js';
 import { createMaintenanceProcessor } from './maintenance/processor.js';
@@ -10,7 +10,7 @@ import { createExportProcessor } from './export/processor.js';
 
 export interface ProcessorDeps {
   env: Pick<Env, 'IMPORT_MAX_ROWS' | 'UPLOAD_ORPHAN_HOURS' | 'IMPORT_STALE_HOURS' | 'EXPORT_TTL_HOURS'>;
-  queues: Pick<Queues, 'normalize' | 'maintenance' | 'export'>;
+  queues: Pick<JobQueues, 'normalize' | 'maintenance' | 'export'>;
   storage: Pick<Storages, 'uploads' | 'exports'>;
 }
 

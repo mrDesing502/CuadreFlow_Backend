@@ -11,6 +11,10 @@ import { createStorages } from './lib/storage/index.js';
 
 /** Entrypoint de workers: WORKER_QUEUES=normalize,match,export,maintenance (01 §2). */
 const env = loadEnv();
+if (env.JOB_DRIVER === 'inline') {
+  process.stderr.write('JOB_DRIVER=inline: la API ejecuta los trabajos y el worker no se usa. Para usarlo, JOB_DRIVER=bullmq.\n');
+  process.exit(1);
+}
 const logger = createLogger(env, { proc: 'worker', queues: env.WORKER_QUEUES });
 const shutdown = createShutdown(logger, env.SHUTDOWN_TIMEOUT_MS);
 shutdown.listen();
