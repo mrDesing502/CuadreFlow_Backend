@@ -8,6 +8,7 @@ import { setupTestApp, type TestContext } from '../../../../test/helpers.js';
 import { ImportModel } from '../../../modules/imports/imports.model.js';
 import { TransactionModel } from '../../../modules/transactions/transactions.model.js';
 import { runMaintenance } from '../processor.js';
+import { DiskStorage } from '../../../lib/storage/index.js';
 
 let ctx: TestContext;
 const HOUR = 3_600_000;
@@ -59,7 +60,7 @@ describe('maintenance', () => {
 
     const res = await runMaintenance({
       log: pino({ level: 'silent' }),
-      uploadDir: ctx.uploadDir,
+      uploads: new DiskStorage(ctx.uploadDir),
       normalizeQueue: ctx.queues.normalize,
       orphanHours: 2,
       staleHours: 24,
@@ -76,7 +77,7 @@ describe('maintenance', () => {
 
     const res = await runMaintenance({
       log: pino({ level: 'silent' }),
-      uploadDir: ctx.uploadDir,
+      uploads: new DiskStorage(ctx.uploadDir),
       normalizeQueue: ctx.queues.normalize,
       orphanHours: 2,
       staleHours: 24,

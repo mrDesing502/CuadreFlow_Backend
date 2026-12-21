@@ -13,6 +13,7 @@ import { SettingsModel } from '../../settings/settings.model.js';
 import { TransactionModel } from '../../transactions/transactions.model.js';
 import { PeriodModel } from '../periods.model.js';
 import { purgeRetention, subtractMonthsUtc } from '../periods.purge.js';
+import { DiskStorage } from '../../../lib/storage/index.js';
 
 type Loose = Model<{ _id: Types.ObjectId; [k: string]: any }>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const DATA = [AlertModel, MatchModel, RunModel, ReconciliationModel, TransactionModel, ImportModel].map((m) => m as unknown as Loose);
@@ -106,7 +107,7 @@ describe('purgeRetention', () => {
   it('el procesador de maintenance despacha la tarea purgeRetention', async () => {
     const biz = new Types.ObjectId(owner.businessId);
     const id = await seed(biz, '2025-01', 'closed', monthsAgo(13));
-    const proc = createMaintenanceProcessor({ log, uploadDir: ctx.uploadDir, normalizeQueue: { getJob: async () => undefined }, orphanHours: 24, staleHours: 24, now: () => NOW.getTime() });
+    const proc = createMaintenanceProcessor({ log, uploads: new DiskStorage(ctx.uploadDir), normalizeQueue: { getJob: async () => undefined }, orphanHours: 24, staleHours: 24, now: () => NOW.getTime() });
     const out = (await proc({ id: 'j1', data: { task: 'purgeRetention' } } as never, 'tok')) as { periodsPurged: number };
     expect(out.periodsPurged).toBe(1);
     expect(await PeriodModel.exists({ _id: id })).toBeNull();

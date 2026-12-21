@@ -16,8 +16,14 @@ const uploaded = (req: Request): UploadedFile => {
 
 export function createImportsController(service: ImportsService) {
   const create: RequestHandler = async (req, res) => {
-    const out = await service.create(actor(req), uploaded(req), req.body as CreateImportBody, String(req.id));
-    res.status(202).location(`/api/v1/jobs/${out.jobId}`).json({ data: out });
+    const file = uploaded(req);
+    try {
+      const out = await service.create(actor(req), file, req.body as CreateImportBody, String(req.id));
+      res.status(202).location(`/api/v1/jobs/${out.jobId}`).json({ data: out });
+    } finally {
+      // Ya quedó en el almacén (o se rechazó): el temporal sobra.
+      await removeFileQuietly(file.path).catch(() => undefined);
+    }
   };
 
   const preview: RequestHandler = async (req, res) => {

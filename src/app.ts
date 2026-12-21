@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import express, { type Express, type Request } from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -19,6 +22,7 @@ import { createAuthController } from './modules/auth/auth.controller.js';
 import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
 import type { Queues } from './lib/queue/queues.js';
 import { singleFileUpload } from './lib/files/upload.js';
+import { createStorages, type Storages } from './lib/storage/index.js';
 import { templatesRoutes } from './modules/templates/templates.routes.js';
 import { createImportsService } from './modules/imports/imports.service.js';
 import { createImportsController } from './modules/imports/imports.controller.js';
@@ -45,6 +49,8 @@ export type AppEnv = Pick<
   | 'RATE_LIMIT_MAX'
   | 'LOGIN_RATE_LIMIT_MAX'
   | 'LOGIN_ACCOUNT_RATE_LIMIT_MAX'
+  | 'STORAGE_DRIVER'
+  | 'BLOB_READ_WRITE_TOKEN'
   | 'UPLOAD_DIR'
   | 'EXPORT_DIR'
   | 'MAX_UPLOAD_MB'
@@ -58,6 +64,8 @@ export interface AppDeps {
   redis: Redis;
   /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
   queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance' | 'export'>;
+  /** Almacén de subidas y exportaciones; por defecto, el que indique `env`. */
+  storage?: Storages;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
@@ -66,8 +74,17 @@ export interface AppDeps {
 const byUser = (req: Request) => `u:${req.auth?.userId ?? 'anon'}`;
 
 /** Express sin listen (testeable con supertest). */
-export function createApp({ env, logger, redis, queues, isShuttingDown = () => false }: AppDeps): Express {
+export function createApp({
+  env,
+  logger,
+  redis,
+  queues,
+  storage = createStorages(env),
+  isShuttingDown = () => false,
+}: AppDeps): Express {
   const app = express();
+  // Multer escribe aquí mientras recibe; el controlador mueve el archivo a `storage` y lo borra.
+  const incomingDir = mkdtempSync(join(tmpdir(), 'cf-incoming-'));
 
   app.disable('x-powered-by');
   // Explícito (00-decisiones): con un número de saltos o IPs, req.ip no se puede falsear.
@@ -138,7 +155,7 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
   api.use(
     '/imports',
     importsRoutes(
-      createImportsController(createImportsService({ normalizeQueue: queues?.normalize })),
+      createImportsController(createImportsService({ normalizeQueue: queues?.normalize, uploads: storage.uploads })),
       // Subidas: por usuario y hora (04, requisito 9).
       redisRateLimit({
         redis,
@@ -147,10 +164,10 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
         limit: env.UPLOAD_RATE_LIMIT_MAX,
         keyGenerator: byUser,
       }),
-      singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
+      singleFileUpload({ dir: incomingDir, maxMb: env.MAX_UPLOAD_MB }),
     ),
   );
-  const exportsService = createExportsService({ exportQueue: queues?.export, exportDir: env.EXPORT_DIR });
+  const exportsService = createExportsService({ exportQueue: queues?.export, exports: storage.exports });
   // Antes que /reconciliations/:id para que `/:id/exports` no se pierda en otro router.
   api.use(
     '/reconciliations',

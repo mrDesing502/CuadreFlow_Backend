@@ -17,6 +17,7 @@ import { TransactionModel as TxM } from '../../../modules/transactions/transacti
 import { readXlsxRows } from '../../normalize/parsers/xlsx.js';
 import { runMaintenance } from '../../maintenance/processor.js';
 import { createExportProcessor } from '../processor.js';
+import { DiskStorage } from '../../../lib/storage/index.js';
 
 type Loose = Model<{ _id: Types.ObjectId; [k: string]: any }>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const AlertModel = AlertM as unknown as Loose;
@@ -37,7 +38,7 @@ beforeAll(async () => {
   exportDir = await mkdtemp(join(tmpdir(), 'cf-export-worker-'));
   ctx = await setupTestApp({ LOGIN_RATE_LIMIT_MAX: '50', EXPORT_DIR: exportDir });
   owner = await createAndLogin(ctx.app, { email: 'dueno@e.test', role: 'owner' });
-  processor = createExportProcessor({ log, exportDir, ttlHours: 1 });
+  processor = createExportProcessor({ log, exports: new DiskStorage(exportDir), ttlHours: 1 });
 });
 afterAll(async () => {
   await ctx.close();
@@ -164,7 +165,7 @@ describe('worker export', () => {
     expect((await readdir(exportDir)).filter((n) => n.endsWith('.tmp'))).toEqual([]);
 
     // Transitorio: EXPORT_DIR inexistente → rename/escritura fallan.
-    const bad = createExportProcessor({ log, exportDir: join(exportDir, 'no-existe'), ttlHours: 1 });
+    const bad = createExportProcessor({ log, exports: new DiskStorage(join(exportDir, 'no-existe')), ttlHours: 1 });
     const t = await newExport('pdf');
     await expect(bad(fakeJob(t.doc._id.toString(), { attemptsMade: 0 }), 'tok')).rejects.toThrow();
     expect((await ExportModel.findById(t.doc._id).lean())?.status).toBe('processing');
@@ -176,7 +177,7 @@ describe('worker export', () => {
 
   it('punta a punta: POST export → worker → GET download', async () => {
     const { rec } = await seed();
-    const worker = new Worker('export', createExportProcessor({ log, exportDir, ttlHours: 1 }), { connection: ctx.bull });
+    const worker = new Worker('export', createExportProcessor({ log, exports: new DiskStorage(exportDir), ttlHours: 1 }), { connection: ctx.bull });
     try {
       const res = await request(ctx.app).post(`/api/v1/reconciliations/${rec._id}/exports`).set('Cookie', owner.cookie).set('Origin', TEST_ORIGIN).send({ format: 'xlsx' });
       expect(res.status).toBe(202);
@@ -201,7 +202,7 @@ describe('worker export', () => {
 
 describe('maintenance de exports', () => {
   const sweep = () =>
-    runMaintenance({ log, uploadDir: ctx.uploadDir, normalizeQueue: ctx.queues.normalize, orphanHours: 2, staleHours: 24, exportDir, exportTtlHours: 1, exportQueue: ctx.queues.export });
+    runMaintenance({ log, uploads: new DiskStorage(ctx.uploadDir), normalizeQueue: ctx.queues.normalize, orphanHours: 2, staleHours: 24, exports: new DiskStorage(exportDir), exportTtlHours: 1, exportQueue: ctx.queues.export });
 
   it('caduca done vencidos, borra sus archivos y huérfanos viejos; respeta vigentes y nombres ajenos', async () => {
     const old = await newExport('xlsx', { status: 'done', sizeBytes: 3, expiresAt: new Date(Date.now() - 1000) });

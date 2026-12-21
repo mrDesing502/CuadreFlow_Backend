@@ -20,6 +20,7 @@ import { createNormalizeProcessor } from '../../src/workers/normalize/processor.
 import { createMatchProcessor, type MatchRunStats } from '../../src/workers/match/processor.js';
 import { rowKey } from '../../src/lib/normalize/rowKey.js';
 import type { EvalAlert, EvalMatch } from './metrics.js';
+import { DiskStorage } from '../../src/lib/storage/index.js';
 
 /**
  * Pipeline real para `npm run accuracy` y `npm run bench`: importa `banco.csv` y `ventas.xlsx`
@@ -57,7 +58,7 @@ async function importFile(uploadDir: string, businessId: Types.ObjectId, periodI
     fileHash: Buffer.from(randomUUID()),
     status: 'queued',
   });
-  const processor = createNormalizeProcessor({ log: silent, uploadDir, maxRows: 400_000 });
+  const processor = createNormalizeProcessor({ log: silent, uploads: new DiskStorage(uploadDir), maxRows: 400_000 });
   await processor(fakeJob(`normalize-${imp._id.toString()}`, { importId: imp._id.toString() }), undefined);
   const done = await ImportModel.findById(imp._id).lean().orFail();
   if (done.status !== 'done') throw new Error(`import ${templateName} terminó en ${done.status}: ${done.failedReason ?? ''}`);

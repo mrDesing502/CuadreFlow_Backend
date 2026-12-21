@@ -15,6 +15,7 @@ import { TemplateModel, type TemplateDoc } from '../../src/modules/templates/tem
 import { TransactionModel } from '../../src/modules/transactions/transactions.model.js';
 import { toSnapshot } from '../../src/modules/templates/templates.service.js';
 import { createNormalizeProcessor } from '../../src/workers/normalize/processor.js';
+import { DiskStorage } from '../../src/lib/storage/index.js';
 
 /**
  * Prueba de carga de F1 (02 §2.3): 50k filas por streams midiendo RSS pico y duración.
@@ -55,7 +56,7 @@ async function run(fileType: 'csv' | 'xlsx', storedName: string) {
   });
   const baseline = Math.round(process.memoryUsage.rss() / 1024 / 1024);
   const t0 = Date.now();
-  const processor = createNormalizeProcessor({ log: pino({ level: 'silent' }), uploadDir: ctx.uploadDir, maxRows: 200_000 });
+  const processor = createNormalizeProcessor({ log: pino({ level: 'silent' }), uploads: new DiskStorage(ctx.uploadDir), maxRows: 200_000 });
   await processor(
     { id: 'bench', data: { importId: imp._id.toString() }, attemptsMade: 0, opts: { attempts: 1 }, updateProgress: async () => undefined } as unknown as Job,
     undefined,

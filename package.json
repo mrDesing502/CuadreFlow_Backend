@@ -26,6 +26,7 @@
     "bench": "tsx scripts/bench/bench.ts"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "argon2": "^0.45.3",
     "bullmq": "^6.7.14",
     "cookie-parser": "^1.4.7",
@@ -70,5 +71,10 @@
     "esbuild": false,
     "mongodb-memory-server": false,
     "msgpackr-extract": false
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "$zod"
+    }
   }
 }

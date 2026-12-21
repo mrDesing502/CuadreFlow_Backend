@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import { Types } from 'mongoose';
 import { toBuffer } from '../../lib/db/mongo.js';
 import type { Queue } from 'bullmq';
@@ -10,6 +11,7 @@ import { AppError, Errors } from '../../lib/http/errors.js';
 import { dayToIso, suggestDateOrder } from '../../lib/normalize/dates.js';
 import { headerFingerprint, sanitizeFileName } from '../../lib/normalize/text.js';
 import { jobIds } from '../../lib/queue/queues.js';
+import type { Storage } from '../../lib/storage/index.js';
 import { resolveColumns } from '../../workers/normalize/parsers/applyTemplate.js';
 import { cellToText, DEFAULT_LIMITS, isEmptyRow, type Cell, type ParserLimits } from '../../workers/normalize/parsers/types.js';
 import { openRows } from '../../workers/normalize/rows.js';
@@ -24,6 +26,7 @@ import { createGate, type Gate } from './previewGate.js';
 
 export interface ImportsDeps {
   normalizeQueue?: Pick<Queue, 'add'>;
+  uploads: Storage;
   /** Cupo de vistas previas (una a la vez por proceso); se puede inyectar en tests. */
   previewGate?: Gate;
 }
@@ -118,6 +121,8 @@ export function createImportsService(deps: ImportsDeps) {
       const fileHash = Buffer.from(file.sha256, 'hex').subarray(0, 16);
       const importId = new Types.ObjectId();
       const jobId = jobIds.normalize({ importId: importId.toString() });
+      // En el almacén antes de encolar: el worker lo lee de ahí.
+      await deps.uploads.put(file.filename, createReadStream(file.path), { contentType: file.mimetype });
       try {
         await importsRepo.create({
           _id: importId,
@@ -137,6 +142,7 @@ export function createImportsService(deps: ImportsDeps) {
           createdBy: new Types.ObjectId(actor.userId),
         } as Partial<ImportDoc>);
       } catch (err) {
+        await deps.uploads.delete(file.filename).catch(() => undefined);
         if ((err as { code?: number }).code === 11000) {
           const existing = await importsRepo.findActiveByHash(businessId, fileHash);
           throw Errors.duplicateFile(existing?._id.toString() ?? '');
@@ -146,6 +152,7 @@ export function createImportsService(deps: ImportsDeps) {
       try {
         await queue.add('normalize', { importId: importId.toString(), ...(requestId ? { requestId } : {}) }, { jobId });
       } catch {
+        await deps.uploads.delete(file.filename).catch(() => undefined);
         // Sin Redis no hay job: el import queda `failed` (libera el índice de duplicados).
         await importsRepo.markFailed(importId, 'No se pudo encolar el procesamiento');
         throw Errors.serviceUnavailable();

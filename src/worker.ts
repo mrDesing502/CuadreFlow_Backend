@@ -7,7 +7,7 @@ import { createRedis, pingRedis } from './lib/queue/redis.js';
 import { closeQueues, createQueues } from './lib/queue/queues.js';
 import { createShutdown } from './lib/shutdown.js';
 import { createProcessors } from './workers/processors.js';
-import { ensureUploadDir } from './lib/files/storage.js';
+import { createStorages } from './lib/storage/index.js';
 
 /** Entrypoint de workers: WORKER_QUEUES=normalize,match,export,maintenance (01 §2). */
 const env = loadEnv();
@@ -17,10 +17,10 @@ shutdown.listen();
 
 await connectMongo(env.MONGO_URI, logger);
 const connection = createRedis(env.REDIS_URL, { forBullmq: true });
-await ensureUploadDir(env.UPLOAD_DIR);
-await ensureUploadDir(env.EXPORT_DIR);
+const storage = createStorages(env);
+await storage.init();
 const queues = createQueues(connection);
-const processors = createProcessors(logger, { env, queues });
+const processors = createProcessors(logger, { env, queues, storage });
 
 const concurrency: Record<QueueName, number> = {
   normalize: env.NORMALIZE_CONCURRENCY,

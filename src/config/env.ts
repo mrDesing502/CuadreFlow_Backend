@@ -89,6 +89,10 @@ const envSchema = z
     NORMALIZE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
     MATCH_CONCURRENCY: z.coerce.number().int().min(1).default(1),
     EXPORT_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+    // --- Almacenamiento de archivos (V1) ---
+    /** `disk`: UPLOAD_DIR y EXPORT_DIR. `blob`: Vercel Blob (exige BLOB_READ_WRITE_TOKEN). */
+    STORAGE_DRIVER: z.enum(['disk', 'blob']).default('disk'),
+    BLOB_READ_WRITE_TOKEN: z.string().optional(),
     // --- Exportación (F5) ---
     /** Directorio de archivos exportados compartido API ↔ workers (0700). En producción, fuera del repo. */
     EXPORT_DIR: z.string().min(1).default('./var/exports'),
@@ -117,6 +121,9 @@ const envSchema = z
     }
     if (!hasPassword(e.REDIS_URL)) {
       ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Debe incluir contraseña (≥12 caracteres)' });
+    }
+    if (e.STORAGE_DRIVER === 'blob' && !e.BLOB_READ_WRITE_TOKEN) {
+      ctx.addIssue({ code: 'custom', path: ['BLOB_READ_WRITE_TOKEN'], message: 'Es obligatorio con STORAGE_DRIVER=blob' });
     }
     if (e.NODE_ENV === 'production' && e.CORS_ORIGINS.some((o) => !o.startsWith('https://'))) {
       ctx.addIssue({ code: 'custom', path: ['CORS_ORIGINS'], message: 'En producción los orígenes deben ser https' });

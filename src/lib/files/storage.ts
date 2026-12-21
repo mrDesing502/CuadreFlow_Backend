@@ -44,7 +44,12 @@ export function hashingDiskStorage(dir: string): StorageEngine {
           done(null, chunk);
         },
       });
-      pipeline(file.stream, meter, createWriteStream(path, { flags: 'wx', mode: 0o600 })).then(
+      // Se recrea si la limpieza del sistema borró el temporal mientras el proceso seguía vivo.
+      const write = async () => {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await pipeline(file.stream, meter, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
+      };
+      write().then(
         () => {
           const info: Partial<UploadedFile> = { destination: dir, filename, path, size, sha256: hash.digest('hex') };
           cb(null, info);
