@@ -101,9 +101,11 @@ const envSchema = z
       z.string().min(32, 'Debe tener al menos 32 caracteres').optional(),
     ),
     // --- Almacenamiento de archivos (V1) ---
-    /** `disk`: UPLOAD_DIR y EXPORT_DIR. `blob`: Vercel Blob (exige BLOB_READ_WRITE_TOKEN). */
+    /** `disk`: UPLOAD_DIR y EXPORT_DIR. `blob`: Vercel Blob (exige BLOB_READ_WRITE_TOKEN o BLOB_STORE_ID). */
     STORAGE_DRIVER: z.enum(['disk', 'blob']).default('disk'),
-    BLOB_READ_WRITE_TOKEN: z.string().optional(),
+    /** Token fijo del store; sin él, el SDK usa el token OIDC de la Function con BLOB_STORE_ID. */
+    BLOB_READ_WRITE_TOKEN: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
+    BLOB_STORE_ID: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
     // --- Exportación (F5) ---
     /** Directorio de archivos exportados compartido API ↔ workers (0700). En producción, fuera del repo. */
     EXPORT_DIR: z.string().min(1).default('./var/exports'),
@@ -136,8 +138,12 @@ const envSchema = z
     if (e.NODE_ENV === 'production' && e.JOB_DRIVER === 'inline' && !e.CRON_SECRET) {
       ctx.addIssue({ code: 'custom', path: ['CRON_SECRET'], message: 'Es obligatorio con JOB_DRIVER=inline en producción' });
     }
-    if (e.STORAGE_DRIVER === 'blob' && !e.BLOB_READ_WRITE_TOKEN) {
-      ctx.addIssue({ code: 'custom', path: ['BLOB_READ_WRITE_TOKEN'], message: 'Es obligatorio con STORAGE_DRIVER=blob' });
+    if (e.STORAGE_DRIVER === 'blob' && !e.BLOB_READ_WRITE_TOKEN && !e.BLOB_STORE_ID) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BLOB_STORE_ID'],
+        message: 'Con STORAGE_DRIVER=blob hace falta BLOB_STORE_ID (OIDC) o BLOB_READ_WRITE_TOKEN',
+      });
     }
     if (e.NODE_ENV === 'production' && e.CORS_ORIGINS.some((o) => !o.startsWith('https://'))) {
       ctx.addIssue({ code: 'custom', path: ['CORS_ORIGINS'], message: 'En producción los orígenes deben ser https' });

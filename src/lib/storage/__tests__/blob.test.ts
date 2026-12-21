@@ -114,3 +114,22 @@ describe('BlobStorage (SDK simulado)', () => {
     expect(get).not.toHaveBeenCalled();
   });
 });
+
+describe('BlobStorage sin token (OIDC)', () => {
+  it('no pasa `token` al SDK en ninguna operación', async () => {
+    const oidc = new BlobStorage('uploads');
+    vi.mocked(get).mockResolvedValue(null);
+    vi.mocked(head).mockResolvedValue({} as Awaited<ReturnType<typeof head>>);
+    vi.mocked(list).mockResolvedValue({ blobs: [], hasMore: false });
+    vi.mocked(issueSignedToken).mockResolvedValue({ delegationToken: 'd', clientSigningToken: 'c', validUntil: 1 });
+    vi.mocked(presignUrl).mockResolvedValue({ presignedUrl: 'https://s.private.blob/x?f=1' });
+    await oidc.put('abc', Buffer.from('x'));
+    await oidc.open('abc');
+    await oidc.delete('abc');
+    await oidc.list();
+    await oidc.signedUrl('abc', 60);
+    const calls = [put, get, head, del, list, issueSignedToken].flatMap((f) => vi.mocked(f).mock.calls as unknown[][]);
+    expect(calls.length).toBeGreaterThanOrEqual(6);
+    for (const args of calls) for (const a of args) expect(Object.keys(Object(a))).not.toContain('token');
+  });
+});

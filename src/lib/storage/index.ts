@@ -19,8 +19,8 @@ export type StorageEnv = Pick<Env, 'STORAGE_DRIVER' | 'BLOB_READ_WRITE_TOKEN' | 
 
 export function createStorages(env: StorageEnv): Storages {
   if (env.STORAGE_DRIVER === 'blob') {
+    // Sin token, el SDK se autentica con OIDC y BLOB_STORE_ID (lo garantiza `env.ts`).
     const token = env.BLOB_READ_WRITE_TOKEN;
-    if (!token) throw new Error('Falta BLOB_READ_WRITE_TOKEN');
     return { uploads: new BlobStorage('uploads', token), exports: new BlobStorage('exports', token), init: async () => undefined };
   }
   const uploads = new DiskStorage(env.UPLOAD_DIR);

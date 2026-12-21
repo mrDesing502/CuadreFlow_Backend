@@ -15,13 +15,14 @@ import {
   presignUrl,
   put,
 } from '@vercel/blob';
+import { blobAuth } from './blobAuth.js';
 import { assertKey, type LocalCopy, type Storage, type StoredObject } from './types.js';
 
 /** Vercel Blob con acceso privado (el store debe crearse como privado). */
 export class BlobStorage implements Storage {
   constructor(
     private readonly prefix: string,
-    private readonly token: string,
+    private readonly token?: string,
   ) {}
 
   private pathname(key: string): string {
@@ -31,7 +32,7 @@ export class BlobStorage implements Storage {
   async put(key: string, body: Buffer | Readable, opts: { contentType?: string } = {}): Promise<void> {
     await put(this.pathname(key), body, {
       access: 'private',
-      token: this.token,
+      ...blobAuth(this.token),
       addRandomSuffix: false,
       allowOverwrite: true,
       ...(opts.contentType ? { contentType: opts.contentType } : {}),
@@ -40,7 +41,7 @@ export class BlobStorage implements Storage {
 
   async open(key: string): Promise<{ stream: Readable; size: number } | null> {
     // Sin caché de CDN: un export reintentado sobrescribe la misma clave.
-    const res = await get(this.pathname(key), { access: 'private', token: this.token, useCache: false });
+    const res = await get(this.pathname(key), { access: 'private', ...blobAuth(this.token), useCache: false });
     if (res?.statusCode !== 200) return null;
     return { stream: Readable.fromWeb(res.stream as Parameters<typeof Readable.fromWeb>[0]), size: res.blob.size };
   }
@@ -65,13 +66,13 @@ export class BlobStorage implements Storage {
   async signedUrl(key: string, ttlSec: number): Promise<string | null> {
     const pathname = this.pathname(key);
     try {
-      await head(pathname, { token: this.token });
+      await head(pathname, blobAuth(this.token));
     } catch (err) {
       if (err instanceof BlobNotFoundError) return null;
       throw err;
     }
     const validUntil = Date.now() + ttlSec * 1000;
-    const signed = await issueSignedToken({ pathname, operations: ['get'], validUntil, token: this.token });
+    const signed = await issueSignedToken({ pathname, operations: ['get'], validUntil, ...blobAuth(this.token) });
     const { presignedUrl } = await presignUrl(signed, {
       operation: 'get',
       pathname,
@@ -85,12 +86,12 @@ export class BlobStorage implements Storage {
   async delete(key: string): Promise<boolean> {
     const pathname = this.pathname(key);
     try {
-      await head(pathname, { token: this.token });
+      await head(pathname, blobAuth(this.token));
     } catch (err) {
       if (err instanceof BlobNotFoundError) return false;
       throw err;
     }
-    await del(pathname, { token: this.token });
+    await del(pathname, blobAuth(this.token));
     return true;
   }
 
@@ -99,7 +100,7 @@ export class BlobStorage implements Storage {
     const out: StoredObject[] = [];
     let cursor: string | undefined;
     do {
-      const page = await list({ prefix, token: this.token, ...(cursor ? { cursor } : {}) });
+      const page = await list({ prefix, ...blobAuth(this.token), ...(cursor ? { cursor } : {}) });
       for (const b of page.blobs) out.push({ key: b.pathname.slice(prefix.length), mtimeMs: b.uploadedAt.getTime() });
       cursor = page.hasMore ? page.cursor : undefined;
     } while (cursor);

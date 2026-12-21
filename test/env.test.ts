@@ -42,9 +42,11 @@ describe('env', () => {
     expect(issues.some((i) => i.startsWith(key))).toBe(true);
   });
 
-  it('STORAGE_DRIVER: disk por defecto; blob exige el token', () => {
+  it('STORAGE_DRIVER: disk por defecto; blob exige BLOB_STORE_ID o el token', () => {
     expect(parseEnv(valid).STORAGE_DRIVER).toBe('disk');
-    expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob' }).some((i) => i.startsWith('BLOB_READ_WRITE_TOKEN'))).toBe(true);
+    expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob' }).some((i) => i.startsWith('BLOB_STORE_ID'))).toBe(true);
+    expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob', BLOB_STORE_ID: '', BLOB_READ_WRITE_TOKEN: '' })).toHaveLength(1);
+    expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob', BLOB_STORE_ID: 'store_x' })).toEqual([]);
     expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob', BLOB_READ_WRITE_TOKEN: 'x' })).toEqual([]);
     expect(issuesOf({ ...valid, STORAGE_DRIVER: 's3' }).some((i) => i.startsWith('STORAGE_DRIVER'))).toBe(true);
   });
