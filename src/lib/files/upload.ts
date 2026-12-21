@@ -4,9 +4,9 @@ import multer from 'multer';
 import { AppError, Errors } from '../http/errors.js';
 import { hashingDiskStorage, removeFileQuietly } from './storage.js';
 
-const EXTENSIONS = new Set(['.csv', '.xlsx']);
+export const EXTENSIONS = new Set(['.csv', '.xlsx']);
 /** El MIME lo declara el cliente (no es confiable): filtro grueso; la verdad son los magic bytes. */
-const MIME_TYPES = new Set([
+export const MIME_TYPES = new Set([
   'text/csv',
   'text/plain',
   'application/csv',

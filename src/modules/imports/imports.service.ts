@@ -31,9 +31,37 @@ export interface ImportsDeps {
   previewGate?: Gate;
 }
 
-interface Actor {
+export interface Actor {
   userId: string;
   businessId: string;
+}
+
+/** Lo que el servicio necesita de un archivo recibido: de multer o descargado de una subida directa. */
+export type IncomingFile = Pick<UploadedFile, 'path' | 'filename' | 'originalname' | 'size' | 'sha256' | 'mimetype'>;
+
+type ImportTarget = Pick<CreateImportBody, 'source' | 'templateId' | 'periodId' | 'periodKey'>;
+
+/** Plantilla visible para el negocio y del mismo origen; si se da `fileType`, también del mismo tipo. */
+export async function resolveTemplate(actor: Actor, body: ImportTarget, fileType?: 'csv' | 'xlsx'): Promise<TemplateDoc> {
+  const tpl = await templatesRepo.findVisibleById(actor.businessId, body.templateId);
+  if (!tpl) throw Errors.notFound('Plantilla no encontrada');
+  if (tpl.source !== body.source) {
+    throw Errors.validation([{ path: 'templateId', message: 'La plantilla es de otro origen' }]);
+  }
+  if (fileType !== undefined && fileType !== tpl.fileType) {
+    throw Errors.templateMismatch([{ path: 'templateId', message: `La plantilla es para archivos ${tpl.fileType}` }]);
+  }
+  return tpl;
+}
+
+/** Período del negocio por ID (404 si no es suyo) o por clave (se crea abierto); debe estar abierto. */
+export async function resolveOpenPeriod(actor: Actor, body: ImportTarget) {
+  const period = body.periodId
+    ? await periodsRepo.findById(actor.businessId, body.periodId)
+    : await periodsRepo.ensureByKey(actor.businessId, body.periodKey ?? '');
+  if (!period) throw Errors.notFound('Período no encontrado');
+  if (period.status !== 'open') throw Errors.periodClosed();
+  return period;
 }
 
 const PREVIEW_ROWS = 20;
@@ -57,7 +85,7 @@ function toHttp(err: unknown): never {
 }
 
 /** Magic bytes + pre-scan de zip: la extensión declarada debe coincidir con el contenido. */
-async function inspectUpload(file: UploadedFile): Promise<'csv' | 'xlsx'> {
+async function inspectUpload(file: IncomingFile): Promise<'csv' | 'xlsx'> {
   const declared = declaredFileType(file.originalname);
   if (!declared) throw Errors.unsupportedFile();
   try {
@@ -99,23 +127,15 @@ export function createImportsService(deps: ImportsDeps) {
   const previewGate = deps.previewGate ?? createGate({ waitMs: PREVIEW_WAIT_MS });
   return {
     /** POST /imports: valida, registra el import (índice único = archivo duplicado) y encola. */
-    async create(actor: Actor, file: UploadedFile, body: CreateImportBody, requestId?: string) {
+    async create(actor: Actor, file: IncomingFile, body: CreateImportBody, requestId?: string) {
       const queue = deps.normalizeQueue;
       if (!queue) throw Errors.serviceUnavailable();
-      const tpl = await templatesRepo.findVisibleById(actor.businessId, body.templateId);
-      if (!tpl) throw Errors.notFound('Plantilla no encontrada');
-      if (tpl.source !== body.source) {
-        throw Errors.validation([{ path: 'templateId', message: 'La plantilla es de otro origen' }]);
-      }
+      const tpl = await resolveTemplate(actor, body);
       const type = await inspectUpload(file);
       if (type !== tpl.fileType) {
         throw Errors.templateMismatch([{ path: 'templateId', message: `La plantilla es para archivos ${tpl.fileType}` }]);
       }
-      const period = body.periodId
-        ? await periodsRepo.findById(actor.businessId, body.periodId)
-        : await periodsRepo.ensureByKey(actor.businessId, body.periodKey ?? '');
-      if (!period) throw Errors.notFound('Período no encontrado');
-      if (period.status !== 'open') throw Errors.periodClosed();
+      const period = await resolveOpenPeriod(actor, body);
 
       const businessId = new Types.ObjectId(actor.businessId);
       const fileHash = Buffer.from(file.sha256, 'hex').subarray(0, 16);
@@ -164,7 +184,7 @@ export function createImportsService(deps: ImportsDeps) {
      * POST /imports/preview: encabezados, 20 filas de muestra, plantilla detectada y problemas de
      * mapeo. Lee solo las primeras filas por stream; el archivo se borra siempre (controller).
      */
-    async preview(actor: Actor, file: UploadedFile, q: PreviewQuery) {
+    async preview(actor: Actor, file: IncomingFile, q: PreviewQuery) {
       const type = await inspectUpload(file);
       let candidates: TemplateDoc[];
       if (q.templateId) {

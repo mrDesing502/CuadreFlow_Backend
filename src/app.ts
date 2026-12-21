@@ -23,10 +23,12 @@ import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.
 import type { Queues } from './lib/queue/queues.js';
 import { singleFileUpload } from './lib/files/upload.js';
 import { createStorages, type Storages } from './lib/storage/index.js';
+import { BlobDirectUploads, type DirectUploads } from './lib/storage/direct.js';
 import { templatesRoutes } from './modules/templates/templates.routes.js';
 import { createImportsService } from './modules/imports/imports.service.js';
 import { createImportsController } from './modules/imports/imports.controller.js';
 import { importsRoutes } from './modules/imports/imports.routes.js';
+import { createDirectImportsController, createDirectImportsService } from './modules/imports/imports.direct.js';
 import { createJobsService } from './modules/jobs/jobs.service.js';
 import { jobsRoutes } from './modules/jobs/jobs.routes.js';
 import { createReconciliationsService } from './modules/reconciliations/reconciliations.service.js';
@@ -66,6 +68,8 @@ export interface AppDeps {
   queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance' | 'export'>;
   /** Almacén de subidas y exportaciones; por defecto, el que indique `env`. */
   storage?: Storages;
+  /** Subida directa del navegador; por defecto, Vercel Blob si STORAGE_DRIVER=blob (con disco, ninguna). */
+  directUploads?: DirectUploads | undefined;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
@@ -80,6 +84,10 @@ export function createApp({
   redis,
   queues,
   storage = createStorages(env),
+  // Mismo prefijo que `storage.uploads` de Blob: la clave subida es la que lee `localCopy`.
+  directUploads = env.STORAGE_DRIVER === 'blob' && env.BLOB_READ_WRITE_TOKEN
+    ? new BlobDirectUploads('uploads', env.BLOB_READ_WRITE_TOKEN)
+    : undefined,
   isShuttingDown = () => false,
 }: AppDeps): Express {
   const app = express();
@@ -157,10 +165,11 @@ export function createApp({
   api.use(requireAuth(sessions));
   api.use('/auth', authPrivateRoutes(authCtrl));
   api.use('/templates', templatesRoutes());
+  const importsService = createImportsService({ normalizeQueue: queues?.normalize, uploads: storage.uploads });
   api.use(
     '/imports',
     importsRoutes(
-      createImportsController(createImportsService({ normalizeQueue: queues?.normalize, uploads: storage.uploads })),
+      createImportsController(importsService),
       // Subidas: por usuario y hora (04, requisito 9).
       redisRateLimit({
         redis,
@@ -170,6 +179,24 @@ export function createApp({
         keyGenerator: byUser,
       }),
       singleFileUpload({ dir: incomingDir, maxMb: env.MAX_UPLOAD_MB }),
+      {
+        ctrl: createDirectImportsController(
+          createDirectImportsService({
+            direct: directUploads,
+            uploads: storage.uploads,
+            redis,
+            imports: importsService,
+            maxMb: env.MAX_UPLOAD_MB,
+          }),
+        ),
+        registerLimiter: redisRateLimit({
+          redis,
+          prefix: 'upload-register',
+          windowMs: 3_600_000,
+          limit: env.UPLOAD_RATE_LIMIT_MAX,
+          keyGenerator: byUser,
+        }),
+      },
     ),
   );
   const exportsService = createExportsService({ exportQueue: queues?.export, exports: storage.exports });

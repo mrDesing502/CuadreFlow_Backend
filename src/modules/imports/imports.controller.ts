@@ -4,7 +4,7 @@ import { removeFileQuietly, type UploadedFile } from '../../lib/files/storage.js
 import type { ImportsService } from './imports.service.js';
 import type { CreateImportBody, PreviewQuery } from './imports.schemas.js';
 
-const actor = (req: Request) => {
+export const actor = (req: Request) => {
   if (!req.auth) throw Errors.unauthorized();
   return { userId: req.auth.userId, businessId: req.auth.businessId };
 };

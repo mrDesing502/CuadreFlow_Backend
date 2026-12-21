@@ -12,6 +12,7 @@ export type ErrorCode =
   | 'INVALID_STATE'
   | 'GONE'
   | 'TEMPLATE_MISMATCH'
+  | 'DIRECT_UPLOAD_DISABLED'
   | 'SERVICE_UNAVAILABLE'
   | 'RATE_LIMITED'
   | 'NOT_READY'
@@ -56,6 +57,8 @@ export const Errors = {
   gone: (msg: string) => new AppError(410, 'GONE', msg),
   templateMismatch: (details: ErrorDetail[]) =>
     new AppError(422, 'TEMPLATE_MISMATCH', 'La plantilla no encaja con las columnas del archivo', details),
+  directUploadDisabled: () =>
+    new AppError(409, 'DIRECT_UPLOAD_DISABLED', 'La subida directa no está disponible en este servidor; usa POST /imports'),
   serviceUnavailable: (msg = 'Servicio no disponible, intenta más tarde') =>
     new AppError(503, 'SERVICE_UNAVAILABLE', msg),
 };
