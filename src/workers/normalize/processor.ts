@@ -1,12 +1,11 @@
-import { join } from 'node:path';
 import { UnrecoverableError, type Job, type Processor } from 'bullmq';
 import type { Logger } from 'pino';
 import type { Types } from 'mongoose';
 import { DataError } from '../../lib/files/errors.js';
-import { removeFileQuietly } from '../../lib/files/storage.js';
 import { dayToDate, periodDayRange } from '../../lib/normalize/dates.js';
 import { contentHash, rowHash } from '../../lib/normalize/hash.js';
 import { jobPayloadSchemas } from '../../lib/queue/queues.js';
+import type { Storage } from '../../lib/storage/index.js';
 import { importsRepo, type ImportStats } from '../../modules/imports/imports.repo.js';
 import { MAX_ERRORS_SAMPLE, type ImportDoc } from '../../modules/imports/imports.model.js';
 import { periodsRepo } from '../../modules/periods/periods.repo.js';
@@ -22,7 +21,7 @@ const REJECT_RATIO_MAX = 0.5;
 
 export interface NormalizeDeps {
   log: Logger;
-  uploadDir: string;
+  uploads: Storage;
   maxRows: number;
 }
 
@@ -91,79 +90,84 @@ export async function normalizeImport(imp: ImportDoc, deps: NormalizeDeps, job?:
     if (batches % 10 === 0) await importsRepo.saveProgress(imp._id, { ...stats });
   };
 
-  const rows = await openRows(join(deps.uploadDir, imp.storedName), tpl, DEFAULT_LIMITS);
-  for await (const raw of rows) {
-    physical++;
-    if (physical > deps.maxRows + tpl.headerRow + 1) {
-      throw new DataError('FILE_LIMIT', `El archivo supera el máximo de ${deps.maxRows} filas`);
-    }
-    if (isEmptyRow(raw.cells)) continue;
-    if (cols === null) {
-      // `headerRow` = filas no vacías antes del encabezado (basura de los bancos).
-      if (skipped < tpl.headerRow) {
-        skipped++;
+  const file = await deps.uploads.localCopy(imp.storedName);
+  try {
+    const rows = await openRows(file.path, tpl, DEFAULT_LIMITS);
+    for await (const raw of rows) {
+      physical++;
+      if (physical > deps.maxRows + tpl.headerRow + 1) {
+        throw new DataError('FILE_LIMIT', `El archivo supera el máximo de ${deps.maxRows} filas`);
+      }
+      if (isEmptyRow(raw.cells)) continue;
+      if (cols === null) {
+        // `headerRow` = filas no vacías antes del encabezado (basura de los bancos).
+        if (skipped < tpl.headerRow) {
+          skipped++;
+          continue;
+        }
+        const resolved = resolveColumns(tpl, raw.cells);
+        if (resolved.issues.length > 0) {
+          throw new DataError('TEMPLATE_MISMATCH', 'La plantilla no encaja con las columnas del archivo');
+        }
+        cols = resolved.columns;
         continue;
       }
-      const resolved = resolveColumns(tpl, raw.cells);
-      if (resolved.issues.length > 0) {
-        throw new DataError('TEMPLATE_MISMATCH', 'La plantilla no encaja con las columnas del archivo');
+      stats.rows++;
+      const r = normalizeRow(raw.cells, cols, tpl);
+      if (!r.ok) {
+        stats.rejected++;
+        if (errorsSample.length < MAX_ERRORS_SAMPLE) errorsSample.push({ row: raw.rowNo, ...r.error });
+        continue;
       }
-      cols = resolved.columns;
-      continue;
-    }
-    stats.rows++;
-    const r = normalizeRow(raw.cells, cols, tpl);
-    if (!r.ok) {
-      stats.rejected++;
-      if (errorsSample.length < MAX_ERRORS_SAMPLE) errorsSample.push({ row: raw.rowNo, ...r.error });
-      continue;
-    }
-    const n = r.row;
-    const ch = contentHash({
-      source: imp.source,
-      currency: n.currency,
-      day: n.day,
-      amountCents: n.amountCents,
-      refKey: n.refKey,
-      descKey: n.descKey,
-    });
-    const key = ch.toString('hex');
-    const occ = occurrences.get(key) ?? 0;
-    occurrences.set(key, occ + 1);
-    if (occ > 0) stats.dupInFile++;
-    const outOfPeriod = n.day < range.startDay || n.day >= range.endDay;
-    if (outOfPeriod) stats.outOfPeriod++;
-    currencies.add(n.currency);
-    minDay = Math.min(minDay, n.day);
-    maxDay = Math.max(maxDay, n.day);
+      const n = r.row;
+      const ch = contentHash({
+        source: imp.source,
+        currency: n.currency,
+        day: n.day,
+        amountCents: n.amountCents,
+        refKey: n.refKey,
+        descKey: n.descKey,
+      });
+      const key = ch.toString('hex');
+      const occ = occurrences.get(key) ?? 0;
+      occurrences.set(key, occ + 1);
+      if (occ > 0) stats.dupInFile++;
+      const outOfPeriod = n.day < range.startDay || n.day >= range.endDay;
+      if (outOfPeriod) stats.outOfPeriod++;
+      currencies.add(n.currency);
+      minDay = Math.min(minDay, n.day);
+      maxDay = Math.max(maxDay, n.day);
 
-    const doc: NewTransaction = {
-      businessId: imp.businessId,
-      periodId: imp.periodId,
-      importId: imp._id,
-      source: imp.source,
-      rowNo: raw.rowNo,
-      date: dayToDate(n.day),
-      day: n.day,
-      amountCents: n.amountCents,
-      currency: n.currency,
-      refText: n.refText,
-      refNums: n.refNums,
-      refSig: n.refSig,
-      channel: n.channel,
-      contentHash: ch,
-      rowHash: rowHash(ch, occ),
-      createdAt: now,
-      updatedAt: now,
-    };
-    if (n.refRaw) doc.refRaw = n.refRaw;
-    if (n.description) doc.description = n.description;
-    if (n.counterparty) doc.counterparty = n.counterparty;
-    if (n.processor) doc.processor = n.processor;
-    if (occ > 0) doc.dup = { inFile: true };
-    if (outOfPeriod) doc.outOfPeriod = true;
-    batch.push(doc);
-    if (batch.length >= BATCH_SIZE) await flush();
+      const doc: NewTransaction = {
+        businessId: imp.businessId,
+        periodId: imp.periodId,
+        importId: imp._id,
+        source: imp.source,
+        rowNo: raw.rowNo,
+        date: dayToDate(n.day),
+        day: n.day,
+        amountCents: n.amountCents,
+        currency: n.currency,
+        refText: n.refText,
+        refNums: n.refNums,
+        refSig: n.refSig,
+        channel: n.channel,
+        contentHash: ch,
+        rowHash: rowHash(ch, occ),
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (n.refRaw) doc.refRaw = n.refRaw;
+      if (n.description) doc.description = n.description;
+      if (n.counterparty) doc.counterparty = n.counterparty;
+      if (n.processor) doc.processor = n.processor;
+      if (occ > 0) doc.dup = { inFile: true };
+      if (outOfPeriod) doc.outOfPeriod = true;
+      batch.push(doc);
+      if (batch.length >= BATCH_SIZE) await flush();
+    }
+  } finally {
+    await file.release().catch(() => undefined);
   }
   await flush();
 
@@ -193,7 +197,6 @@ export function createNormalizeProcessor(deps: NormalizeDeps): Processor {
     }
     if (!(await importsRepo.markProcessing(imp._id))) return { importId: imp._id.toString(), status: 'skipped' };
 
-    const filePath = imp.storedName ? join(deps.uploadDir, imp.storedName) : undefined;
     const isLastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     const started = Date.now();
     const rss = new RssSampler();
@@ -222,7 +225,7 @@ export function createNormalizeProcessor(deps: NormalizeDeps): Processor {
       rss.stop();
       // Borrado del crudo (04, requisito 8): al terminar bien o en el último intento. Si no, el
       // reintento lo necesita; el barrido de `maintenance` cubre lo que se escape (SIGKILL).
-      if (removeFile) await removeFileQuietly(filePath).catch(() => undefined);
+      if (removeFile && imp.storedName) await deps.uploads.delete(imp.storedName).catch(() => undefined);
     }
   };
 }

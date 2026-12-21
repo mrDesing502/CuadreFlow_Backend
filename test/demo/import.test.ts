@@ -17,6 +17,7 @@ import { createNormalizeProcessor } from '../../src/workers/normalize/processor.
 import { headerFingerprint } from '../../src/lib/normalize/text.js';
 import { rowKey } from '../../src/lib/normalize/rowKey.js';
 import { toBuffer } from '../../src/lib/db/mongo.js';
+import { DiskStorage } from '../../src/lib/storage/index.js';
 
 /**
  * Los archivos del demo se importan tal cual con las plantillas de sistema (F1) y cada
@@ -56,7 +57,7 @@ async function importWith(templateName: string, file: Buffer, headers: readonly 
     fileHash: Buffer.from(randomUUID()),
     status: 'queued',
   });
-  const processor = createNormalizeProcessor({ log: pino({ level: 'silent' }), uploadDir: ctx.uploadDir, maxRows: 200_000 });
+  const processor = createNormalizeProcessor({ log: pino({ level: 'silent' }), uploads: new DiskStorage(ctx.uploadDir), maxRows: 200_000 });
   await processor(
     { id: 'demo', data: { importId: imp._id.toString() }, attemptsMade: 0, opts: { attempts: 1 }, updateProgress: async () => undefined } as unknown as Job,
     undefined,

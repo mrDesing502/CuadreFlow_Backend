@@ -378,6 +378,8 @@ Todas las rutas de negocio cuelgan de `/api/v1`. Salvo `POST /auth/login`, todo 
 | `DELETE` | `/api/v1/templates/:id`               | Elimina una plantilla                                                | `owner`               |
 | `POST`   | `/api/v1/imports/preview`             | Vista previa de un archivo con una plantilla                         | Sesión                |
 | `POST`   | `/api/v1/imports`                     | Sube un archivo y encola su normalización                            | Sesión                |
+| `POST`   | `/api/v1/imports/direct/token`        | Permiso firmado para subir el archivo directo a Vercel Blob (ruta fijada por el servidor, 20 MB, 5 min); con disco, 409 `DIRECT_UPLOAD_DISABLED` | `owner` |
+| `POST`   | `/api/v1/imports/direct`              | Registra lo subido con ese permiso (una sola vez): mismas revisiones que `POST /imports` y encola la normalización | `owner` |
 | `GET`    | `/api/v1/imports/:id`                 | Estado de una importación                                            | Sesión                |
 | `GET`    | `/api/v1/jobs/:id`                    | Estado de un job (`normalize`, `match`, `export` o `maintenance`)    | Sesión                |
 | `POST`   | `/api/v1/reconciliations`             | Crea una conciliación y encola el job `match`                        | Sesión                |

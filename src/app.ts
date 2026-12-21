@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import express, { type Express, type Request } from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -12,17 +15,21 @@ import { corsWhitelist, verifyOrigin } from './lib/http/security.js';
 import { redisRateLimit } from './lib/http/rateLimit.js';
 import { pingMongo } from './lib/db/mongo.js';
 import { pingRedis } from './lib/queue/redis.js';
+import { cronRoutes } from './modules/cron/cron.routes.js';
 import { createSessionStore } from './modules/auth/session.store.js';
 import { loginEmailHash, requireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthController } from './modules/auth/auth.controller.js';
 import { authPrivateRoutes, authPublicRoutes } from './modules/auth/auth.routes.js';
-import type { Queues } from './lib/queue/queues.js';
+import type { JobQueues } from './lib/queue/queues.js';
 import { singleFileUpload } from './lib/files/upload.js';
+import { createStorages, type Storages } from './lib/storage/index.js';
+import { BlobDirectUploads, type DirectUploads } from './lib/storage/direct.js';
 import { templatesRoutes } from './modules/templates/templates.routes.js';
 import { createImportsService } from './modules/imports/imports.service.js';
 import { createImportsController } from './modules/imports/imports.controller.js';
 import { importsRoutes } from './modules/imports/imports.routes.js';
+import { createDirectImportsController, createDirectImportsService } from './modules/imports/imports.direct.js';
 import { createJobsService } from './modules/jobs/jobs.service.js';
 import { jobsRoutes } from './modules/jobs/jobs.routes.js';
 import { createReconciliationsService } from './modules/reconciliations/reconciliations.service.js';
@@ -45,19 +52,29 @@ export type AppEnv = Pick<
   | 'RATE_LIMIT_MAX'
   | 'LOGIN_RATE_LIMIT_MAX'
   | 'LOGIN_ACCOUNT_RATE_LIMIT_MAX'
+  | 'STORAGE_DRIVER'
+  | 'BLOB_READ_WRITE_TOKEN'
   | 'UPLOAD_DIR'
   | 'EXPORT_DIR'
   | 'MAX_UPLOAD_MB'
   | 'UPLOAD_RATE_LIMIT_MAX'
   | 'EXPORT_RATE_LIMIT_MAX'
+  | 'CRON_SECRET'
+  | 'UPLOAD_ORPHAN_HOURS'
+  | 'IMPORT_STALE_HOURS'
+  | 'EXPORT_TTL_HOURS'
 >;
 
 export interface AppDeps {
   env: AppEnv;
   logger: Logger;
   redis: Redis;
-  /** Colas BullMQ. Sin ellas, las rutas que encolan responden 503. */
-  queues?: Pick<Queues, 'normalize' | 'match' | 'maintenance' | 'export'>;
+  /** Colas BullMQ o `inline`. Sin ellas, las rutas que encolan responden 503. */
+  queues?: Pick<JobQueues, 'normalize' | 'match' | 'maintenance' | 'export'>;
+  /** Almacén de subidas y exportaciones; por defecto, el que indique `env`. */
+  storage?: Storages;
+  /** Subida directa del navegador; por defecto, Vercel Blob si STORAGE_DRIVER=blob (con disco, ninguna). */
+  directUploads?: DirectUploads | undefined;
   /** true mientras el proceso se apaga: /ready responde 503. */
   isShuttingDown?: () => boolean;
 }
@@ -66,8 +83,21 @@ export interface AppDeps {
 const byUser = (req: Request) => `u:${req.auth?.userId ?? 'anon'}`;
 
 /** Express sin listen (testeable con supertest). */
-export function createApp({ env, logger, redis, queues, isShuttingDown = () => false }: AppDeps): Express {
+export function createApp({
+  env,
+  logger,
+  redis,
+  queues,
+  storage = createStorages(env),
+  // Mismo prefijo que `storage.uploads` de Blob: la clave subida es la que lee `localCopy`.
+  directUploads = env.STORAGE_DRIVER === 'blob' && env.BLOB_READ_WRITE_TOKEN
+    ? new BlobDirectUploads('uploads', env.BLOB_READ_WRITE_TOKEN)
+    : undefined,
+  isShuttingDown = () => false,
+}: AppDeps): Express {
   const app = express();
+  // Multer escribe aquí mientras recibe; el controlador mueve el archivo a `storage` y lo borra.
+  const incomingDir = mkdtempSync(join(tmpdir(), 'cf-incoming-'));
 
   app.disable('x-powered-by');
   // Explícito (00-decisiones): con un número de saltos o IPs, req.ip no se puede falsear.
@@ -88,10 +118,38 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
           method: req.method,
           url: req.url.split('?', 1)[0],
         }),
+        // `Location` puede ser un enlace firmado de descarga: no se registra.
+        res: (res: { statusCode: number; headers?: Record<string, unknown> }) => ({
+          statusCode: res.statusCode,
+          headers: Object.fromEntries(Object.entries(res.headers ?? {}).filter(([name]) => name !== 'location')),
+        }),
       },
     }),
   );
   app.use(helmet());
+  // Antes de CORS, Origin, cookies y sesión: la llama Vercel Cron con su secreto, no un navegador.
+  if (env.CRON_SECRET) {
+    app.use(
+      '/api/cron',
+      cronRoutes({
+        secret: env.CRON_SECRET,
+        // Solo cuentan los 401: frena la fuerza bruta sin gastar el cupo del cron legítimo.
+        limiter: redisRateLimit({ redis, prefix: 'cron', windowMs: env.RATE_LIMIT_WINDOW_MS, limit: 10, countOnlyStatus: [401] }),
+        maintenance: queues && {
+          log: logger,
+          uploads: storage.uploads,
+          exports: storage.exports,
+          normalizeQueue: queues.normalize,
+          matchQueue: queues.match,
+          maintenanceQueue: queues.maintenance,
+          exportQueue: queues.export,
+          orphanHours: env.UPLOAD_ORPHAN_HOURS,
+          staleHours: env.IMPORT_STALE_HOURS,
+          exportTtlHours: env.EXPORT_TTL_HOURS,
+        },
+      }),
+    );
+  }
   app.use(corsWhitelist(env.CORS_ORIGINS));
 
   // --- Sistema (públicos, sin prefijo) ---
@@ -135,10 +193,11 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
   api.use(requireAuth(sessions));
   api.use('/auth', authPrivateRoutes(authCtrl));
   api.use('/templates', templatesRoutes());
+  const importsService = createImportsService({ normalizeQueue: queues?.normalize, uploads: storage.uploads });
   api.use(
     '/imports',
     importsRoutes(
-      createImportsController(createImportsService({ normalizeQueue: queues?.normalize })),
+      createImportsController(importsService),
       // Subidas: por usuario y hora (04, requisito 9).
       redisRateLimit({
         redis,
@@ -147,10 +206,28 @@ export function createApp({ env, logger, redis, queues, isShuttingDown = () => f
         limit: env.UPLOAD_RATE_LIMIT_MAX,
         keyGenerator: byUser,
       }),
-      singleFileUpload({ dir: env.UPLOAD_DIR, maxMb: env.MAX_UPLOAD_MB }),
+      singleFileUpload({ dir: incomingDir, maxMb: env.MAX_UPLOAD_MB }),
+      {
+        ctrl: createDirectImportsController(
+          createDirectImportsService({
+            direct: directUploads,
+            uploads: storage.uploads,
+            redis,
+            imports: importsService,
+            maxMb: env.MAX_UPLOAD_MB,
+          }),
+        ),
+        registerLimiter: redisRateLimit({
+          redis,
+          prefix: 'upload-register',
+          windowMs: 3_600_000,
+          limit: env.UPLOAD_RATE_LIMIT_MAX,
+          keyGenerator: byUser,
+        }),
+      },
     ),
   );
-  const exportsService = createExportsService({ exportQueue: queues?.export, exportDir: env.EXPORT_DIR });
+  const exportsService = createExportsService({ exportQueue: queues?.export, exports: storage.exports });
   // Antes que /reconciliations/:id para que `/:id/exports` no se pierda en otro router.
   api.use(
     '/reconciliations',

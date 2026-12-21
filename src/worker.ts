@@ -7,20 +7,24 @@ import { createRedis, pingRedis } from './lib/queue/redis.js';
 import { closeQueues, createQueues } from './lib/queue/queues.js';
 import { createShutdown } from './lib/shutdown.js';
 import { createProcessors } from './workers/processors.js';
-import { ensureUploadDir } from './lib/files/storage.js';
+import { createStorages } from './lib/storage/index.js';
 
 /** Entrypoint de workers: WORKER_QUEUES=normalize,match,export,maintenance (01 §2). */
 const env = loadEnv();
+if (env.JOB_DRIVER === 'inline') {
+  process.stderr.write('JOB_DRIVER=inline: la API ejecuta los trabajos y el worker no se usa. Para usarlo, JOB_DRIVER=bullmq.\n');
+  process.exit(1);
+}
 const logger = createLogger(env, { proc: 'worker', queues: env.WORKER_QUEUES });
 const shutdown = createShutdown(logger, env.SHUTDOWN_TIMEOUT_MS);
 shutdown.listen();
 
 await connectMongo(env.MONGO_URI, logger);
 const connection = createRedis(env.REDIS_URL, { forBullmq: true });
-await ensureUploadDir(env.UPLOAD_DIR);
-await ensureUploadDir(env.EXPORT_DIR);
+const storage = createStorages(env);
+await storage.init();
 const queues = createQueues(connection);
-const processors = createProcessors(logger, { env, queues });
+const processors = createProcessors(logger, { env, queues, storage });
 
 const concurrency: Record<QueueName, number> = {
   normalize: env.NORMALIZE_CONCURRENCY,

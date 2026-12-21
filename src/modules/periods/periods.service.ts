@@ -1,8 +1,7 @@
-import type { Queue } from 'bullmq';
 import { Errors } from '../../lib/http/errors.js';
 import { decodeCursor, encodeCursor } from '../../lib/http/cursor.js';
 import { activityService } from '../activity/activity.service.js';
-import { jobIds } from '../../lib/queue/queues.js';
+import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
 import { RunModel } from '../reconciliations/reconciliations.model.js';
 import { reopenPeriod } from './periods.reopen.js';
@@ -71,7 +70,7 @@ export const periodsService = {
 };
 
 export interface PeriodsCloseDeps {
-  maintenanceQueue?: Pick<Queue, 'add'>;
+  maintenanceQueue?: Pick<JobQueue, 'add'>;
 }
 
 /** POST /periods/:id/close (02 §4.3): valida, hace el fence open→closing y encola el cierre. */

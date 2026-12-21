@@ -32,6 +32,7 @@ Tests y Redis: usan `TEST_REDIS_URL` o, si no existe, `REDIS_URL` de `.env` con 
 
 ## Estructura (01 §1)
 - `src/app.ts` `createApp(deps)` sin listen · `src/server.ts` API · `src/worker.ts` workers.
+- `src/bootstrap.ts` conexiones + colas + app (lo usan `server.ts` y `src/vercel.ts`) · `api/index.ts` función de Vercel (`vercel.json`; sin desplegar aún).
 - `src/config/` `env.ts` (zod, único lector de `process.env`) y `logger.ts` (pino + `redact`).
 - `src/lib/http` (AppError, errorHandler, validate, requestId, CORS/Origin, rate limit), `lib/db`, `lib/queue` (ioredis, colas, payloads), `lib/shutdown.ts`.
 - `src/modules/<m>/` con capas `routes → controller → service → repo → model` (+ `schemas`, `__tests__`). Hoy: `auth`, `users`, `activity`, `templates`, `imports`, `transactions` (`GET /reconciliations/:id/transactions`: libres), `periods` (API, cierre con arrastre y reapertura), `jobs`, `reconciliations`, `matches`, `alerts` (`GET /reconciliations/:id/alerts`), `aliases`, `settings`, `exports` (`POST /reconciliations/:id/exports`, `GET /exports/:id[/download]`).

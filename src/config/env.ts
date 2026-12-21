@@ -89,6 +89,21 @@ const envSchema = z
     NORMALIZE_CONCURRENCY: z.coerce.number().int().min(1).default(2),
     MATCH_CONCURRENCY: z.coerce.number().int().min(1).default(1),
     EXPORT_CONCURRENCY: z.coerce.number().int().min(1).default(2),
+    // --- Trabajos (V2) ---
+    /** `bullmq`: cola en Redis y `worker.ts`. `inline`: dentro del proceso de la API (Vercel). */
+    JOB_DRIVER: z.enum(['bullmq', 'inline']).default('bullmq'),
+    /**
+     * Secreto del cron (`GET /api/cron/maintenance`); sin él la ruta no se monta. Obligatorio con
+     * JOB_DRIVER=inline en producción. Vacío cuenta como no definido.
+     */
+    CRON_SECRET: z.preprocess(
+      (v) => (v === '' ? undefined : v),
+      z.string().min(32, 'Debe tener al menos 32 caracteres').optional(),
+    ),
+    // --- Almacenamiento de archivos (V1) ---
+    /** `disk`: UPLOAD_DIR y EXPORT_DIR. `blob`: Vercel Blob (exige BLOB_READ_WRITE_TOKEN). */
+    STORAGE_DRIVER: z.enum(['disk', 'blob']).default('disk'),
+    BLOB_READ_WRITE_TOKEN: z.string().optional(),
     // --- Exportación (F5) ---
     /** Directorio de archivos exportados compartido API ↔ workers (0700). En producción, fuera del repo. */
     EXPORT_DIR: z.string().min(1).default('./var/exports'),
@@ -118,6 +133,12 @@ const envSchema = z
     if (!hasPassword(e.REDIS_URL)) {
       ctx.addIssue({ code: 'custom', path: ['REDIS_URL'], message: 'Debe incluir contraseña (≥12 caracteres)' });
     }
+    if (e.NODE_ENV === 'production' && e.JOB_DRIVER === 'inline' && !e.CRON_SECRET) {
+      ctx.addIssue({ code: 'custom', path: ['CRON_SECRET'], message: 'Es obligatorio con JOB_DRIVER=inline en producción' });
+    }
+    if (e.STORAGE_DRIVER === 'blob' && !e.BLOB_READ_WRITE_TOKEN) {
+      ctx.addIssue({ code: 'custom', path: ['BLOB_READ_WRITE_TOKEN'], message: 'Es obligatorio con STORAGE_DRIVER=blob' });
+    }
     if (e.NODE_ENV === 'production' && e.CORS_ORIGINS.some((o) => !o.startsWith('https://'))) {
       ctx.addIssue({ code: 'custom', path: ['CORS_ORIGINS'], message: 'En producción los orígenes deben ser https' });
     }
@@ -144,10 +165,15 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
   return r.data;
 }
 
+/** Lee el entorno del proceso; lanza EnvError (serverless: la siguiente invocación reintenta). */
+export function readEnv(): Env {
+  return parseEnv(process.env);
+}
+
 /** Carga el entorno del proceso; si falla, escribe el motivo y sale con código 1. */
 export function loadEnv(): Env {
   try {
-    return parseEnv(process.env);
+    return readEnv();
   } catch (err) {
     if (err instanceof EnvError) {
       process.stderr.write(`${err.message}\n`);

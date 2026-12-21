@@ -15,6 +15,7 @@ import { TransactionModel } from '../../transactions/transactions.model.js';
 import { ImportModel } from '../imports.model.js';
 import { PeriodModel } from '../../periods/periods.model.js';
 import { TemplateModel } from '../../templates/templates.model.js';
+import { DiskStorage } from '../../../lib/storage/index.js';
 
 let ctx: TestContext;
 let owner: { cookie: string; businessId: string };
@@ -59,7 +60,7 @@ const bankFields = (extra: Record<string, string> = {}) => ({
 });
 const files = async () => (await readdir(ctx.uploadDir)).sort();
 
-const processor = (maxRows = 200_000) => createNormalizeProcessor({ log, uploadDir: ctx.uploadDir, maxRows });
+const processor = (maxRows = 200_000) => createNormalizeProcessor({ log, uploads: new DiskStorage(ctx.uploadDir), maxRows });
 const fakeJob = (importId: string, attemptsMade = 0, attempts = 3) =>
   ({
     id: `normalize-${importId}`,

@@ -18,6 +18,7 @@ import { AlertModel } from '../../../modules/alerts/alerts.model.js';
 import { ReconciliationModel, RunModel } from '../../../modules/reconciliations/reconciliations.model.js';
 import { createNormalizeProcessor } from '../../normalize/processor.js';
 import { createMatchProcessor } from '../processor.js';
+import { DiskStorage } from '../../../lib/storage/index.js';
 
 /**
  * Integración del worker `match`: demo importado con las plantillas de sistema (F1), corrida
@@ -49,7 +50,7 @@ async function importDemoFile(businessId: string, templateName: string, file: Bu
     fileHash: Buffer.from(randomUUID()),
     status: 'queued',
   });
-  const normalize = createNormalizeProcessor({ log, uploadDir: ctx.uploadDir, maxRows: 200_000 });
+  const normalize = createNormalizeProcessor({ log, uploads: new DiskStorage(ctx.uploadDir), maxRows: 200_000 });
   await normalize({ id: 'n', data: { importId: imp._id.toString() }, attemptsMade: 0, opts: { attempts: 1 }, updateProgress: async () => undefined } as unknown as Job, undefined);
 }
 

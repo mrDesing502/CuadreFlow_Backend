@@ -1,7 +1,6 @@
 import { Types } from 'mongoose';
-import type { Queue } from 'bullmq';
 import { Errors } from '../../lib/http/errors.js';
-import { jobIds } from '../../lib/queue/queues.js';
+import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
 import { importsRepo } from '../imports/imports.repo.js';
 import { periodsRepo } from '../periods/periods.repo.js';
 import { settingsRepo } from '../settings/settings.repo.js';
@@ -10,7 +9,7 @@ import { reconciliationsRepo, RUN_TTL_MS } from './reconciliations.repo.js';
 import type { CreateReconciliationBody } from './reconciliations.schemas.js';
 
 export interface ReconciliationsDeps {
-  matchQueue?: Pick<Queue, 'add'>;
+  matchQueue?: Pick<JobQueue, 'add'>;
 }
 
 interface Actor {

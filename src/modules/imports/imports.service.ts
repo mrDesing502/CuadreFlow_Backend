@@ -1,6 +1,6 @@
+import { createReadStream } from 'node:fs';
 import { Types } from 'mongoose';
 import { toBuffer } from '../../lib/db/mongo.js';
-import type { Queue } from 'bullmq';
 import { DataError } from '../../lib/files/errors.js';
 import { sniffFile } from '../../lib/files/sniff.js';
 import { prescanXlsx } from '../../lib/files/zipScan.js';
@@ -9,7 +9,8 @@ import { declaredFileType } from '../../lib/files/upload.js';
 import { AppError, Errors } from '../../lib/http/errors.js';
 import { dayToIso, suggestDateOrder } from '../../lib/normalize/dates.js';
 import { headerFingerprint, sanitizeFileName } from '../../lib/normalize/text.js';
-import { jobIds } from '../../lib/queue/queues.js';
+import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
+import type { Storage } from '../../lib/storage/index.js';
 import { resolveColumns } from '../../workers/normalize/parsers/applyTemplate.js';
 import { cellToText, DEFAULT_LIMITS, isEmptyRow, type Cell, type ParserLimits } from '../../workers/normalize/parsers/types.js';
 import { openRows } from '../../workers/normalize/rows.js';
@@ -23,14 +24,43 @@ import type { CreateImportBody, PreviewQuery } from './imports.schemas.js';
 import { createGate, type Gate } from './previewGate.js';
 
 export interface ImportsDeps {
-  normalizeQueue?: Pick<Queue, 'add'>;
+  normalizeQueue?: Pick<JobQueue, 'add'>;
+  uploads: Storage;
   /** Cupo de vistas previas (una a la vez por proceso); se puede inyectar en tests. */
   previewGate?: Gate;
 }
 
-interface Actor {
+export interface Actor {
   userId: string;
   businessId: string;
+}
+
+/** Lo que el servicio necesita de un archivo recibido: de multer o descargado de una subida directa. */
+export type IncomingFile = Pick<UploadedFile, 'path' | 'filename' | 'originalname' | 'size' | 'sha256' | 'mimetype'>;
+
+type ImportTarget = Pick<CreateImportBody, 'source' | 'templateId' | 'periodId' | 'periodKey'>;
+
+/** Plantilla visible para el negocio y del mismo origen; si se da `fileType`, también del mismo tipo. */
+export async function resolveTemplate(actor: Actor, body: ImportTarget, fileType?: 'csv' | 'xlsx'): Promise<TemplateDoc> {
+  const tpl = await templatesRepo.findVisibleById(actor.businessId, body.templateId);
+  if (!tpl) throw Errors.notFound('Plantilla no encontrada');
+  if (tpl.source !== body.source) {
+    throw Errors.validation([{ path: 'templateId', message: 'La plantilla es de otro origen' }]);
+  }
+  if (fileType !== undefined && fileType !== tpl.fileType) {
+    throw Errors.templateMismatch([{ path: 'templateId', message: `La plantilla es para archivos ${tpl.fileType}` }]);
+  }
+  return tpl;
+}
+
+/** Período del negocio por ID (404 si no es suyo) o por clave (se crea abierto); debe estar abierto. */
+export async function resolveOpenPeriod(actor: Actor, body: ImportTarget) {
+  const period = body.periodId
+    ? await periodsRepo.findById(actor.businessId, body.periodId)
+    : await periodsRepo.ensureByKey(actor.businessId, body.periodKey ?? '');
+  if (!period) throw Errors.notFound('Período no encontrado');
+  if (period.status !== 'open') throw Errors.periodClosed();
+  return period;
 }
 
 const PREVIEW_ROWS = 20;
@@ -54,7 +84,7 @@ function toHttp(err: unknown): never {
 }
 
 /** Magic bytes + pre-scan de zip: la extensión declarada debe coincidir con el contenido. */
-async function inspectUpload(file: UploadedFile): Promise<'csv' | 'xlsx'> {
+async function inspectUpload(file: IncomingFile): Promise<'csv' | 'xlsx'> {
   const declared = declaredFileType(file.originalname);
   if (!declared) throw Errors.unsupportedFile();
   try {
@@ -96,28 +126,22 @@ export function createImportsService(deps: ImportsDeps) {
   const previewGate = deps.previewGate ?? createGate({ waitMs: PREVIEW_WAIT_MS });
   return {
     /** POST /imports: valida, registra el import (índice único = archivo duplicado) y encola. */
-    async create(actor: Actor, file: UploadedFile, body: CreateImportBody, requestId?: string) {
+    async create(actor: Actor, file: IncomingFile, body: CreateImportBody, requestId?: string) {
       const queue = deps.normalizeQueue;
       if (!queue) throw Errors.serviceUnavailable();
-      const tpl = await templatesRepo.findVisibleById(actor.businessId, body.templateId);
-      if (!tpl) throw Errors.notFound('Plantilla no encontrada');
-      if (tpl.source !== body.source) {
-        throw Errors.validation([{ path: 'templateId', message: 'La plantilla es de otro origen' }]);
-      }
+      const tpl = await resolveTemplate(actor, body);
       const type = await inspectUpload(file);
       if (type !== tpl.fileType) {
         throw Errors.templateMismatch([{ path: 'templateId', message: `La plantilla es para archivos ${tpl.fileType}` }]);
       }
-      const period = body.periodId
-        ? await periodsRepo.findById(actor.businessId, body.periodId)
-        : await periodsRepo.ensureByKey(actor.businessId, body.periodKey ?? '');
-      if (!period) throw Errors.notFound('Período no encontrado');
-      if (period.status !== 'open') throw Errors.periodClosed();
+      const period = await resolveOpenPeriod(actor, body);
 
       const businessId = new Types.ObjectId(actor.businessId);
       const fileHash = Buffer.from(file.sha256, 'hex').subarray(0, 16);
       const importId = new Types.ObjectId();
       const jobId = jobIds.normalize({ importId: importId.toString() });
+      // En el almacén antes de encolar: el worker lo lee de ahí.
+      await deps.uploads.put(file.filename, createReadStream(file.path), { contentType: file.mimetype });
       try {
         await importsRepo.create({
           _id: importId,
@@ -137,6 +161,7 @@ export function createImportsService(deps: ImportsDeps) {
           createdBy: new Types.ObjectId(actor.userId),
         } as Partial<ImportDoc>);
       } catch (err) {
+        await deps.uploads.delete(file.filename).catch(() => undefined);
         if ((err as { code?: number }).code === 11000) {
           const existing = await importsRepo.findActiveByHash(businessId, fileHash);
           throw Errors.duplicateFile(existing?._id.toString() ?? '');
@@ -146,6 +171,7 @@ export function createImportsService(deps: ImportsDeps) {
       try {
         await queue.add('normalize', { importId: importId.toString(), ...(requestId ? { requestId } : {}) }, { jobId });
       } catch {
+        await deps.uploads.delete(file.filename).catch(() => undefined);
         // Sin Redis no hay job: el import queda `failed` (libera el índice de duplicados).
         await importsRepo.markFailed(importId, 'No se pudo encolar el procesamiento');
         throw Errors.serviceUnavailable();
@@ -157,7 +183,7 @@ export function createImportsService(deps: ImportsDeps) {
      * POST /imports/preview: encabezados, 20 filas de muestra, plantilla detectada y problemas de
      * mapeo. Lee solo las primeras filas por stream; el archivo se borra siempre (controller).
      */
-    async preview(actor: Actor, file: UploadedFile, q: PreviewQuery) {
+    async preview(actor: Actor, file: IncomingFile, q: PreviewQuery) {
       const type = await inspectUpload(file);
       let candidates: TemplateDoc[];
       if (q.templateId) {

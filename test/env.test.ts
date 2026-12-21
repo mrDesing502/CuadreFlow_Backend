@@ -42,6 +42,21 @@ describe('env', () => {
     expect(issues.some((i) => i.startsWith(key))).toBe(true);
   });
 
+  it('STORAGE_DRIVER: disk por defecto; blob exige el token', () => {
+    expect(parseEnv(valid).STORAGE_DRIVER).toBe('disk');
+    expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob' }).some((i) => i.startsWith('BLOB_READ_WRITE_TOKEN'))).toBe(true);
+    expect(issuesOf({ ...valid, STORAGE_DRIVER: 'blob', BLOB_READ_WRITE_TOKEN: 'x' })).toEqual([]);
+    expect(issuesOf({ ...valid, STORAGE_DRIVER: 's3' }).some((i) => i.startsWith('STORAGE_DRIVER'))).toBe(true);
+  });
+
+  it('CRON_SECRET: opcional, ≥32; obligatorio con inline en producción', () => {
+    expect(parseEnv({ ...valid, CRON_SECRET: '' }).CRON_SECRET).toBeUndefined();
+    expect(issuesOf({ ...valid, CRON_SECRET: 'corto' }).some((i) => i.startsWith('CRON_SECRET'))).toBe(true);
+    const prod = { ...valid, NODE_ENV: 'production', CORS_ORIGINS: 'https://app.ejemplo.com', JOB_DRIVER: 'inline' };
+    expect(issuesOf(prod).some((i) => i.startsWith('CRON_SECRET'))).toBe(true);
+    expect(issuesOf({ ...prod, CRON_SECRET: 'x'.repeat(32) })).toEqual([]);
+  });
+
   it('en producción exige orígenes https', () => {
     expect(issuesOf({ ...valid, NODE_ENV: 'production' }).some((i) => i.startsWith('CORS_ORIGINS'))).toBe(true);
   });

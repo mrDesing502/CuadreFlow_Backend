@@ -1,4 +1,3 @@
-import type { Queue } from 'bullmq';
 import { Errors } from '../../lib/http/errors.js';
 import { importsRepo } from '../imports/imports.repo.js';
 import type { ImportStatus } from '../imports/imports.model.js';
@@ -7,12 +6,13 @@ import { periodsRepo } from '../periods/periods.repo.js';
 import { exportsRepo } from '../exports/exports.repo.js';
 import type { ExportStatus } from '../exports/exports.model.js';
 import { reconciliationsRepo } from '../reconciliations/reconciliations.repo.js';
+import type { JobQueue } from '../../lib/queue/queues.js';
 
 export interface JobsDeps {
-  normalizeQueue?: Pick<Queue, 'getJob'>;
-  matchQueue?: Pick<Queue, 'getJob'>;
-  maintenanceQueue?: Pick<Queue, 'getJob'>;
-  exportQueue?: Pick<Queue, 'getJob'>;
+  normalizeQueue?: Pick<JobQueue, 'getJob'>;
+  matchQueue?: Pick<JobQueue, 'getJob'>;
+  maintenanceQueue?: Pick<JobQueue, 'getJob'>;
+  exportQueue?: Pick<JobQueue, 'getJob'>;
 }
 
 type JobState = 'waiting' | 'active' | 'completed' | 'failed' | 'delayed';

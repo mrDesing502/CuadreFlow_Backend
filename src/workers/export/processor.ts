@@ -1,16 +1,18 @@
-import { rename, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UnrecoverableError, type Job, type Processor } from 'bullmq';
 import mongoose, { Types } from 'mongoose';
 import type { Logger } from 'pino';
 import { writeXlsx, type XlsxCell } from '../../lib/export/xlsx.js';
 import { PdfDocument } from '../../lib/export/pdf.js';
-import { removeFileQuietly } from '../../lib/files/storage.js';
 import { dayToIso } from '../../lib/normalize/dates.js';
 import { rowKey } from '../../lib/normalize/rowKey.js';
 import { jobPayloadSchemas } from '../../lib/queue/queues.js';
+import type { Storage } from '../../lib/storage/index.js';
 import { AlertModel } from '../../modules/alerts/alerts.model.js';
-import type { ExportDoc } from '../../modules/exports/exports.model.js';
+import { EXPORT_CONTENT_TYPES, type ExportDoc } from '../../modules/exports/exports.model.js';
 import { exportsRepo } from '../../modules/exports/exports.repo.js';
 import { MatchModel } from '../../modules/matches/matches.model.js';
 import { periodsRepo } from '../../modules/periods/periods.repo.js';
@@ -19,7 +21,7 @@ import { TransactionModel } from '../../modules/transactions/transactions.model.
 
 export interface ExportDeps {
   log: Logger;
-  exportDir: string;
+  exports: Storage;
   ttlHours: number;
   now?: () => number;
 }
@@ -373,9 +375,12 @@ export function createExportProcessor(deps: ExportDeps): Processor {
       log.info({ status: existing.status }, 'exportación ya terminada: nada que hacer');
       return { exportId: parsed.data.exportId, status: 'skipped' };
     }
-    const tmp = join(deps.exportDir, `${id.toString()}.tmp`);
-    const finalPath = join(deps.exportDir, `${id.toString()}.${exp.format}`);
+    const key = `${id.toString()}.${exp.format}`;
+    let workDir: string | undefined;
     try {
+      // Se genera en un temporal propio y solo el archivo completo pasa al almacén.
+      workDir = await mkdtemp(join(tmpdir(), 'cf-export-'));
+      const tmp = join(workDir, key);
       const now = new Date(deps.now?.() ?? Date.now());
       const summary = await buildSummary(exp);
       const total = summary.totalMatches + summary.alertsOpen;
@@ -385,13 +390,12 @@ export function createExportProcessor(deps: ExportDeps): Processor {
       await progress('summary', 0);
       if (exp.format === 'xlsx') await writeXlsxFile(exp, summary, tmp, now, progress);
       else await writePdfFile(exp, summary, tmp, now, progress);
-      await rename(tmp, finalPath);
-      const size = (await stat(finalPath)).size;
+      const size = (await stat(tmp)).size;
+      await deps.exports.put(key, createReadStream(tmp), { contentType: EXPORT_CONTENT_TYPES[exp.format] });
       await exportsRepo.markDone(id, size, new Date(now.getTime() + deps.ttlHours * 3_600_000));
       log.info({ format: exp.format, sizeBytes: size }, 'exportación terminada');
       return { exportId: parsed.data.exportId, status: 'done', sizeBytes: size };
     } catch (err) {
-      await removeFileQuietly(tmp).catch(() => undefined);
       const attempts = job.opts.attempts ?? 1;
       const last = err instanceof UnrecoverableError || job.attemptsMade + 1 >= attempts;
       log.warn({ err, last }, 'exportación fallida');
@@ -400,6 +404,8 @@ export function createExportProcessor(deps: ExportDeps): Processor {
         await exportsRepo.markFailedFinal(id, reason);
       }
       throw err;
+    } finally {
+      if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
     }
   };
 }

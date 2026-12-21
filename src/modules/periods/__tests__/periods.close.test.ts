@@ -16,6 +16,7 @@ import { toBuffer } from '../../../lib/db/mongo.js';
 import { hash16 } from '../../../lib/normalize/hash.js';
 import { closePeriod } from '../periods.close.js';
 import { PeriodModel as PeriodM } from '../periods.model.js';
+import { DiskStorage } from '../../../lib/storage/index.js';
 
 type Loose = Model<{ _id: Types.ObjectId; [k: string]: any }>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ActivityModel = ActivityModelM as unknown as Loose;
@@ -245,7 +246,7 @@ describe('GET /jobs/close-… y barrido', () => {
     const id = fx.periodId.toString();
     await close(id, { version: 1 });
     const jobId = `close-${id}-v2`;
-    const deps = { log, uploadDir: ctx.uploadDir, normalizeQueue: ctx.queues.normalize, maintenanceQueue: ctx.queues.maintenance, orphanHours: 24, staleHours: 24 };
+    const deps = { log, uploads: new DiskStorage(ctx.uploadDir), normalizeQueue: ctx.queues.normalize, maintenanceQueue: ctx.queues.maintenance, orphanHours: 24, staleHours: 24 };
     // reciente: no se toca
     expect((await runMaintenance(deps)).closesRequeued).toBe(0);
     // atascado pero con job vivo (waiting): tampoco
