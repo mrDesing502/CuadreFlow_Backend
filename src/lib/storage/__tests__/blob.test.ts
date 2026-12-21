@@ -1,6 +1,6 @@
 import { access, readFile } from 'node:fs/promises';
 import { text } from 'node:stream/consumers';
-import { BlobNotFoundError, del, get, head, list, put } from '@vercel/blob';
+import { BlobNotFoundError, del, get, getDownloadUrl, head, issueSignedToken, list, presignUrl, put } from '@vercel/blob';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BlobStorage } from '../blob.js';
 
@@ -10,6 +10,9 @@ vi.mock('@vercel/blob', () => ({
   head: vi.fn(),
   del: vi.fn(),
   list: vi.fn(),
+  issueSignedToken: vi.fn(),
+  presignUrl: vi.fn(),
+  getDownloadUrl: vi.fn((u: string) => `${u}&download=1`),
   BlobNotFoundError: class extends Error {},
 }));
 
@@ -61,6 +64,34 @@ describe('BlobStorage (SDK simulado)', () => {
     expect(await storage.delete('abc')).toBe(false);
     expect(del).toHaveBeenCalledTimes(1);
     expect(del).toHaveBeenCalledWith('uploads/abc', { token: 'token-de-prueba' });
+  });
+
+  it('signedUrl: enlace de solo lectura, con caducidad y limitado al objeto; null si no existe', async () => {
+    vi.useFakeTimers({ now: 1000 });
+    const signed = { delegationToken: 'd', clientSigningToken: 'c', validUntil: 61_000 };
+    vi.mocked(head)
+      .mockResolvedValueOnce({} as Awaited<ReturnType<typeof head>>)
+      .mockRejectedValueOnce(new BlobNotFoundError());
+    vi.mocked(issueSignedToken).mockResolvedValue(signed);
+    vi.mocked(presignUrl).mockResolvedValue({ presignedUrl: 'https://s.private.blob/uploads/abc?firma=1' });
+    vi.mocked(getDownloadUrl).mockImplementation((u) => `${u}&download=1`);
+    expect(await storage.signedUrl('abc', 60)).toBe('https://s.private.blob/uploads/abc?firma=1&download=1');
+    expect(issueSignedToken).toHaveBeenCalledWith({
+      pathname: 'uploads/abc',
+      operations: ['get'],
+      validUntil: 61_000,
+      token: 'token-de-prueba',
+    });
+    expect(presignUrl).toHaveBeenCalledWith(signed, {
+      operation: 'get',
+      pathname: 'uploads/abc',
+      validUntil: 61_000,
+      access: 'private',
+      useCache: false,
+    });
+    expect(await storage.signedUrl('abc', 60)).toBeNull();
+    expect(issueSignedToken).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 
   it('list recorre las páginas y quita el prefijo', async () => {

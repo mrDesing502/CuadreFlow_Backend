@@ -34,7 +34,12 @@ export function toPublicExport(e: ExportDoc) {
   };
 }
 
-export interface DownloadInfo {
+/** Vida del enlace firmado: solo tiene que cubrir la redirección. */
+const SIGNED_URL_TTL_SEC = 60;
+
+export type DownloadInfo = { url: string } | FileDownload;
+
+export interface FileDownload {
   stream: Readable;
   contentType: string;
   filename: string;
@@ -93,8 +98,15 @@ export function createExportsService(deps: ExportsDeps) {
       if (e.status === 'expired') throw Errors.gone('La exportación caducó');
       if (e.status !== 'done') throw Errors.conflict('La exportación todavía no está lista');
       if (!e.expiresAt || e.expiresAt.getTime() <= Date.now()) throw Errors.gone('La exportación caducó');
-      const file = await deps.exports.open(`${e._id.toString()}.${e.format}`);
-      if (!file) throw Errors.gone('El archivo ya no está disponible');
+      const key = `${e._id.toString()}.${e.format}`;
+      const unavailable = () => Errors.gone('El archivo ya no está disponible');
+      if (deps.exports.signedUrl) {
+        const url = await deps.exports.signedUrl(key, SIGNED_URL_TTL_SEC);
+        if (!url) throw unavailable();
+        return { url };
+      }
+      const file = await deps.exports.open(key);
+      if (!file) throw unavailable();
       const period = await periodsRepo.findById(businessId, e.periodId.toString());
       const periodKey = period?.key ?? 'periodo';
       return {

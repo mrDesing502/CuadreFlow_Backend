@@ -105,6 +105,11 @@ export function createApp({
           method: req.method,
           url: req.url.split('?', 1)[0],
         }),
+        // `Location` puede ser un enlace firmado de descarga: no se registra.
+        res: (res: { statusCode: number; headers?: Record<string, unknown> }) => ({
+          statusCode: res.statusCode,
+          headers: Object.fromEntries(Object.entries(res.headers ?? {}).filter(([name]) => name !== 'location')),
+        }),
       },
     }),
   );

@@ -11,6 +11,8 @@ export interface Storage {
   open(key: string): Promise<{ stream: Readable; size: number } | null>;
   /** Ruta local para los lectores que necesitan un archivo (yauzl, CSV). Hay que llamar a `release`. */
   localCopy(key: string): Promise<LocalCopy>;
+  /** Enlace temporal de descarga directa, o `null` si no existe. Sin implementar: se hace stream con `open`. */
+  signedUrl?(key: string, ttlSec: number): Promise<string | null>;
   /** `true` si existía. */
   delete(key: string): Promise<boolean>;
   /** Todos los objetos, con su fecha de modificación (barridos de huérfanos). */

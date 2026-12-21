@@ -4,7 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { BlobNotFoundError, del, get, head, list, put } from '@vercel/blob';
+import {
+  BlobNotFoundError,
+  del,
+  get,
+  getDownloadUrl,
+  head,
+  issueSignedToken,
+  list,
+  presignUrl,
+  put,
+} from '@vercel/blob';
 import { assertKey, type LocalCopy, type Storage, type StoredObject } from './types.js';
 
 /** Vercel Blob con acceso privado (el store debe crearse como privado). */
@@ -49,6 +59,27 @@ export class BlobStorage implements Storage {
       throw err;
     }
     return { path, release };
+  }
+
+  /** URL firmada de solo lectura, limitada a este objeto; `download=1` fuerza la descarga como adjunto. */
+  async signedUrl(key: string, ttlSec: number): Promise<string | null> {
+    const pathname = this.pathname(key);
+    try {
+      await head(pathname, { token: this.token });
+    } catch (err) {
+      if (err instanceof BlobNotFoundError) return null;
+      throw err;
+    }
+    const validUntil = Date.now() + ttlSec * 1000;
+    const signed = await issueSignedToken({ pathname, operations: ['get'], validUntil, token: this.token });
+    const { presignedUrl } = await presignUrl(signed, {
+      operation: 'get',
+      pathname,
+      validUntil,
+      access: 'private',
+      useCache: false,
+    });
+    return getDownloadUrl(presignedUrl);
   }
 
   async delete(key: string): Promise<boolean> {

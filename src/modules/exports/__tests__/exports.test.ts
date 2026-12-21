@@ -1,16 +1,26 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Writable } from 'node:stream';
+import * as blobSdk from '@vercel/blob';
 import { Types, type Model } from 'mongoose';
 import { pino } from 'pino';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAndLogin, setupTestApp, testEnv, TEST_ORIGIN, type TestContext } from '../../../../test/helpers.js';
 import { createApp } from '../../../app.js';
+import { BlobStorage, DiskStorage } from '../../../lib/storage/index.js';
 import { ActivityModel as ActivityM } from '../../activity/activity.model.js';
 import { PeriodModel as PeriodM } from '../../periods/periods.model.js';
 import { ReconciliationModel as ReconM, RunModel as RunM } from '../../reconciliations/reconciliations.model.js';
 import { ExportModel as ExportM } from '../exports.model.js';
+
+vi.mock('@vercel/blob', async (original) => ({
+  ...(await original<typeof blobSdk>()),
+  head: vi.fn(),
+  issueSignedToken: vi.fn(),
+  presignUrl: vi.fn(),
+}));
 
 type Loose = Model<{ _id: Types.ObjectId; [k: string]: any }>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ActivityModel = ActivityM as unknown as Loose;
@@ -164,6 +174,54 @@ describe('GET /exports/:id/download', () => {
     expect(res.headers['content-disposition']).toBe(`attachment; filename="conciliacion-${period?.key}-${e._id}.xlsx"`);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body.toString()).toBe('hello');
+  });
+});
+
+describe('GET /exports/:id/download con blob', () => {
+  const SIGNED = 'https://s.private.blob.vercel-storage.com/exports/x?vercel-blob-signature=secreta';
+  let logs = '';
+  let app: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    const sink = new Writable({
+      write(chunk, _enc, cb) {
+        logs += String(chunk);
+        cb();
+      },
+    });
+    const storage = { uploads: new DiskStorage(ctx.uploadDir), exports: new BlobStorage('exports', 'token-de-prueba'), init: async () => undefined };
+    app = createApp({ env: ctx.env, logger: pino(sink), redis: ctx.redis, queues: ctx.queues, storage });
+  });
+  const download = (id: unknown, cookie = owner.cookie) =>
+    request(app).get(`/api/v1/exports/${String(id)}/download`).set('Cookie', cookie).set('Origin', TEST_ORIGIN);
+
+  beforeEach(() => {
+    logs = '';
+    vi.mocked(blobSdk.head).mockReset().mockResolvedValue({} as Awaited<ReturnType<typeof blobSdk.head>>);
+    vi.mocked(blobSdk.issueSignedToken).mockReset().mockResolvedValue({ delegationToken: 'd', clientSigningToken: 'c', validUntil: 0 });
+    vi.mocked(blobSdk.presignUrl).mockReset().mockResolvedValue({ presignedUrl: SIGNED });
+  });
+
+  it('302 al enlace firmado, sin caché, sin cuerpo y sin registrarlo en logs', async () => {
+    const e = await seedExport();
+    const res = await download(e._id);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(`${SIGNED}&download=1`);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.text).toBe('');
+    expect(vi.mocked(blobSdk.issueSignedToken).mock.calls[0]?.[0]).toMatchObject({ pathname: `exports/${e._id}.xlsx`, operations: ['get'] });
+    expect(logs).toContain('"statusCode":302');
+    expect(logs).not.toContain('secreta');
+  });
+
+  it('mismos 404, 409 y 410 sin firmar nada', async () => {
+    const pending = await seedExport({ status: 'processing' });
+    expect((await download(pending._id)).status).toBe(409);
+    expect((await download(pending._id, other.cookie)).status).toBe(404);
+    expect((await download(oid())).status).toBe(404);
+    expect((await download((await seedExport({ status: 'expired' }))._id)).status).toBe(410);
+    vi.mocked(blobSdk.head).mockRejectedValueOnce(new blobSdk.BlobNotFoundError());
+    expect((await download((await seedExport())._id)).status).toBe(410);
+    expect(blobSdk.issueSignedToken).not.toHaveBeenCalled();
   });
 });
 

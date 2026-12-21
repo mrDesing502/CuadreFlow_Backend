@@ -35,11 +35,16 @@ export function exportsRoutes(service: ExportsService): Router {
   });
   r.get('/:id/download', validate({ params: idParams }), async (req, res) => {
     const d = await service.openDownload(auth(req).businessId, String(req.params.id));
+    res.setHeader('Cache-Control', 'no-store');
+    if ('url' in d) {
+      // Sin `res.redirect`: no hace falta repetir el enlace firmado en el cuerpo.
+      res.status(302).setHeader('Location', d.url).end();
+      return;
+    }
     res.status(200);
     res.setHeader('Content-Type', d.contentType);
     res.setHeader('Content-Length', String(d.size));
     res.setHeader('Content-Disposition', `attachment; filename="${d.filename}"`);
-    res.setHeader('Cache-Control', 'no-store');
     await pipeline(d.stream, res);
   });
   return r;
