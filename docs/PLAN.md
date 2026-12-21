@@ -60,7 +60,7 @@ Diseño: `docs/superpowers/specs/2026-12-15-cuadreflow-design.md`. **Decisiones 
 ## V — Publicación en Vercel, plan gratuito (decidido el 2026-12-21)
 Objetivo: API en Vercel Functions con MongoDB Atlas M0, Upstash Redis y Vercel Blob; sin worker permanente. El despliegue con Docker (`deploy/`) se mantiene como alternativa.
 - [x] V0 Rama `feat/vercel` desde `main` y estas tareas en los PLAN de los dos repos.
-- [ ] V0.1 El usuario confirma la cuenta de Vercel y crea el clúster Atlas M0 y la base de Upstash (las direcciones de conexión van solo a las variables de Vercel).
+- [x] V0.1 El usuario confirma la cuenta de Vercel y crea el clúster Atlas M0 y la cuenta de Upstash (las direcciones de conexión van solo a las variables de Vercel).
 - [ ] V1.1 `src/lib/storage`: interfaz `put/get/delete/list` con versión disco (local y tests) y Vercel Blob (producción), elegida por variable de entorno.
 - [ ] V1.2 Cambiar los usos de `UPLOAD_DIR` y `EXPORT_DIR` (imports, vista previa, export, maintenance) a `storage`; tests en verde.
 - [ ] V1.3 Subida directa: ruta que firma el permiso de subida a Blob (sesión, rol owner, tipo y 20 MB) y ruta que registra el import ya subido; se mantienen las revisiones de tipo, macros y fórmulas.
