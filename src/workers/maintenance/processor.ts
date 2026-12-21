@@ -7,6 +7,7 @@ import { periodsRepo } from '../../modules/periods/periods.repo.js';
 import { jobIds, type JobQueue } from '../../lib/queue/queues.js';
 import { exportsRepo } from '../../modules/exports/exports.repo.js';
 import { importsRepo } from '../../modules/imports/imports.repo.js';
+import { reconciliationsRepo } from '../../modules/reconciliations/reconciliations.repo.js';
 import { transactionsRepo } from '../../modules/transactions/transactions.repo.js';
 
 /** Exports, `{id}.tmp` antiguos y escrituras a medias de DiskStorage (`{clave}.tmp`). */
@@ -28,6 +29,8 @@ export interface MaintenanceDeps {
   exports?: Storage;
   exportTtlHours?: number;
   exportQueue?: Pick<JobQueue, 'getJob'>;
+  /** Para detectar conciliaciones cortadas; sin ella no se barren. */
+  matchQueue?: Pick<JobQueue, 'getJob'>;
   now?: () => number;
 }
 
@@ -36,6 +39,7 @@ export interface MaintenanceResult {
   importsFailed: number;
   importsCleaned: number;
   closesRequeued: number;
+  runsFailed: number;
   exportsExpired: number;
   exportsFailed: number;
   exportFilesRemoved: number;
@@ -48,11 +52,12 @@ export interface MaintenanceResult {
  * 3. períodos en `closing` sin job vivo desde hace > 15 min → se reencola el cierre;
  * 4. archivos crudos huérfanos en el almacén de subidas (sin import activo y más viejos que el umbral);
  * 5. exports caducados (`done` con `expiresAt` pasado → `expired` y se borra el archivo), `queued/processing`
- *    atascados sin job → `failed`, y archivos huérfanos del almacén de exportaciones.
+ *    atascados sin job → `failed`, y archivos huérfanos del almacén de exportaciones;
+ * 6. corridas `match` queued/running sin job vivo desde hace > 15 min → `failed` (liberan el período).
  */
 export async function runMaintenance(deps: MaintenanceDeps): Promise<MaintenanceResult> {
   const now = deps.now?.() ?? Date.now();
-  const res: MaintenanceResult = { filesRemoved: 0, importsFailed: 0, importsCleaned: 0, closesRequeued: 0, exportsExpired: 0, exportsFailed: 0, exportFilesRemoved: 0 };
+  const res: MaintenanceResult = { filesRemoved: 0, importsFailed: 0, importsCleaned: 0, closesRequeued: 0, runsFailed: 0, exportsExpired: 0, exportsFailed: 0, exportFilesRemoved: 0 };
 
   for (const imp of await importsRepo.findInFlightBefore(new Date(now - IN_FLIGHT_GRACE_MS))) {
     const job = imp.jobId ? await deps.normalizeQueue.getJob(imp.jobId) : undefined;
@@ -82,6 +87,16 @@ export async function runMaintenance(deps: MaintenanceDeps): Promise<Maintenance
       if (job) await job.remove().catch(() => undefined);
       await deps.maintenanceQueue.add('close', { task: 'closePeriod', periodId: p._id.toString() }, { jobId });
       res.closesRequeued++;
+    }
+  }
+
+  // Una corrida cortada deja el período bloqueado (solo puede haber una en curso).
+  if (deps.matchQueue) {
+    for (const run of await reconciliationsRepo.findRunsInFlightBefore(new Date(now - IN_FLIGHT_GRACE_MS))) {
+      const job = await deps.matchQueue.getJob(run.jobId);
+      const state = job ? await job.getState() : 'missing';
+      if (!['missing', 'unknown', 'failed', 'completed'].includes(state)) continue;
+      if (await reconciliationsRepo.markFailed(run, 'La conciliación se interrumpió; vuelve a ejecutarla')) res.runsFailed++;
     }
   }
 

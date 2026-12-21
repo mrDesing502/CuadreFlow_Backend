@@ -63,13 +63,24 @@ export const reconciliationsRepo = {
     return RunModel.updateOne({ _id: runId, status: 'running' }, { $set: { stats } }).exec();
   },
 
-  async markFailed(run: Pick<RunDoc, '_id' | 'businessId'>, reason: string): Promise<void> {
+  /** Para `maintenance`: corridas en curso sin cambios desde `before` (de cualquier negocio). */
+  findRunsInFlightBefore(before: Date, limit = 500) {
+    return RunModel.find({ status: mongoose.trusted({ $in: ['queued', 'running'] }), updatedAt: mongoose.trusted({ $lt: before }) })
+      .limit(limit)
+      .lean<RunDoc[]>()
+      .exec();
+  },
+
+  /** false si la corrida ya no estaba en curso: entonces no se toca nada (puede haberse publicado). */
+  async markFailed(run: Pick<RunDoc, '_id' | 'businessId'>, reason: string): Promise<boolean> {
     const expiresAt = new Date(Date.now() + RUN_TTL_MS);
-    await RunModel.updateOne(
+    const r = await RunModel.updateOne(
       { _id: run._id, status: mongoose.trusted({ $in: ['queued', 'running'] }) },
       { $set: { status: 'failed', failedReason: reason.slice(0, 300), finishedAt: new Date(), expiresAt } },
     ).exec();
+    if (r.matchedCount !== 1) return false;
     await expireChildren(run.businessId, run._id, expiresAt);
+    return true;
   },
 
   /** Borra lo que un intento previo de esta misma corrida dejó a medias (01 §2.2). */

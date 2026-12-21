@@ -10,7 +10,7 @@ import { createExportProcessor } from './export/processor.js';
 
 export interface ProcessorDeps {
   env: Pick<Env, 'IMPORT_MAX_ROWS' | 'UPLOAD_ORPHAN_HOURS' | 'IMPORT_STALE_HOURS' | 'EXPORT_TTL_HOURS'>;
-  queues: Pick<JobQueues, 'normalize' | 'maintenance' | 'export'>;
+  queues: Pick<JobQueues, 'normalize' | 'match' | 'maintenance' | 'export'>;
   storage: Pick<Storages, 'uploads' | 'exports'>;
 }
 
@@ -30,6 +30,7 @@ export function createProcessors(log: Logger, deps: ProcessorDeps): Record<Queue
       exports: deps.storage.exports,
       exportTtlHours: deps.env.EXPORT_TTL_HOURS,
       exportQueue: deps.queues.export,
+      matchQueue: deps.queues.match,
     }),
   };
 }

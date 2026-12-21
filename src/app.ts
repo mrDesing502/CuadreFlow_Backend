@@ -15,6 +15,7 @@ import { corsWhitelist, verifyOrigin } from './lib/http/security.js';
 import { redisRateLimit } from './lib/http/rateLimit.js';
 import { pingMongo } from './lib/db/mongo.js';
 import { pingRedis } from './lib/queue/redis.js';
+import { cronRoutes } from './modules/cron/cron.routes.js';
 import { createSessionStore } from './modules/auth/session.store.js';
 import { loginEmailHash, requireAuth } from './modules/auth/auth.middleware.js';
 import { createAuthService } from './modules/auth/auth.service.js';
@@ -58,6 +59,10 @@ export type AppEnv = Pick<
   | 'MAX_UPLOAD_MB'
   | 'UPLOAD_RATE_LIMIT_MAX'
   | 'EXPORT_RATE_LIMIT_MAX'
+  | 'CRON_SECRET'
+  | 'UPLOAD_ORPHAN_HOURS'
+  | 'IMPORT_STALE_HOURS'
+  | 'EXPORT_TTL_HOURS'
 >;
 
 export interface AppDeps {
@@ -122,6 +127,29 @@ export function createApp({
     }),
   );
   app.use(helmet());
+  // Antes de CORS, Origin, cookies y sesión: la llama Vercel Cron con su secreto, no un navegador.
+  if (env.CRON_SECRET) {
+    app.use(
+      '/api/cron',
+      cronRoutes({
+        secret: env.CRON_SECRET,
+        // Solo cuentan los 401: frena la fuerza bruta sin gastar el cupo del cron legítimo.
+        limiter: redisRateLimit({ redis, prefix: 'cron', windowMs: env.RATE_LIMIT_WINDOW_MS, limit: 10, countOnlyStatus: [401] }),
+        maintenance: queues && {
+          log: logger,
+          uploads: storage.uploads,
+          exports: storage.exports,
+          normalizeQueue: queues.normalize,
+          matchQueue: queues.match,
+          maintenanceQueue: queues.maintenance,
+          exportQueue: queues.export,
+          orphanHours: env.UPLOAD_ORPHAN_HOURS,
+          staleHours: env.IMPORT_STALE_HOURS,
+          exportTtlHours: env.EXPORT_TTL_HOURS,
+        },
+      }),
+    );
+  }
   app.use(corsWhitelist(env.CORS_ORIGINS));
 
   // --- Sistema (públicos, sin prefijo) ---
