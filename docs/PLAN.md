@@ -63,8 +63,11 @@ Objetivo: API en Vercel Functions con MongoDB Atlas M0, Upstash Redis y Vercel B
 - [x] V0.1 El usuario confirma la cuenta de Vercel y crea el clúster Atlas M0 y la cuenta de Upstash (las direcciones de conexión van solo a las variables de Vercel).
 - [x] V1.1 `src/lib/storage`: interfaz `put/get/delete/list` con versión disco (local y tests) y Vercel Blob (producción), elegida por variable de entorno.
 - [x] V1.2 Cambiar los usos de `UPLOAD_DIR` y `EXPORT_DIR` (imports, vista previa, export, maintenance) a `storage`; tests en verde.
-- [ ] V1.3 Subida directa: ruta que firma el permiso de subida a Blob (sesión, rol owner, tipo y 20 MB) y ruta que registra el import ya subido; se mantienen las revisiones de tipo, macros y fórmulas.
-- [ ] V1.4 Descarga de exportaciones: redirección a un enlace de Blob de corta duración (mismos 404/409/410).
+- [x] V1.3 Subida directa: ruta que firma el permiso de subida a Blob (sesión, rol owner, tipo y 20 MB) y ruta que registra el import ya subido; se mantienen las revisiones de tipo, macros y fórmulas.
+- [x] V1.4 Descarga de exportaciones: redirección a un enlace de Blob de corta duración (mismos 404/409/410).
+  - Hecho (71f5843, f64b830). Rutas `POST /api/v1/imports/direct/token` (201; ruta fijada por el servidor `uploads/d-{userId}-{periodId}-{uuid}.{ext}`, token 5 min, 20 MB, sin sobrescribir, ttlDays 1) y `POST /api/v1/imports/direct` (202; prefijo de usuario/periodo, una sola vez con SET NX en Redis → 409, head 413/415, mismo `imports.create`; un 4xx borra el blob). Con disco: 409 `DIRECT_UPLOAD_DISABLED`.
+  - Descarga: 302 a enlace firmado (solo get, 60 s, `Cache-Control: no-store`); `Location` excluido de los logs.
+  - Pendiente: el registro vuelve a escribir el archivo como `uploads/{uuid}` (valorar `copy` de Blob); el store debe crearse privado (la API no lo impide; revisar en V4.2); probar contra Blob real; el frontend pone el nombre del archivo descargado y su CSP debe permitir `*.private.blob.vercel-storage.com`.
 - [ ] V2.1 Ejecutar normalizar, conciliar y exportar en proceso con `waitUntil` en lugar de BullMQ; el estado del trabajo vive en Mongo.
 - [ ] V2.2 `GET /jobs/:id` lee solo de Mongo.
 - [ ] V2.3 `POST /api/cron` protegida con `CRON_SECRET` (Bearer): barrido de maintenance, cierres colgados, exports vencidos y purga por retención; retoma trabajos cortados.
