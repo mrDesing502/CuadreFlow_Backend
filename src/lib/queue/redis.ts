@@ -8,7 +8,8 @@ import { withTimeout } from '../db/mongo.js';
 export function createRedis(url: string, opts: { forBullmq?: boolean } = {}): Redis {
   const base: RedisOptions = opts.forBullmq
     ? { maxRetriesPerRequest: null, enableReadyCheck: true }
-    : { maxRetriesPerRequest: 2, enableOfflineQueue: true, connectTimeout: 5000 };
+    : // `commandTimeout`: en serverless un socket muerto tras congelar la instancia no debe colgar la función.
+      { maxRetriesPerRequest: 2, enableOfflineQueue: true, connectTimeout: 5000, commandTimeout: 5000 };
   return new Redis(url, base);
 }
 

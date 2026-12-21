@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose, { type ConnectOptions } from 'mongoose';
 import type { Logger } from 'pino';
 
 // Defensa contra inyección NoSQL (04, requisito 4): `$`-operadores en filtros se
@@ -6,12 +6,21 @@ import type { Logger } from 'pino';
 mongoose.set('sanitizeFilter', true);
 mongoose.set('strictQuery', true);
 
-export async function connectMongo(uri: string, log: Logger): Promise<typeof mongoose> {
-  mongoose.connection.on('disconnected', () => log.warn('mongo desconectado'));
-  mongoose.connection.on('reconnected', () => log.info('mongo reconectado'));
+export type MongoPoolOptions = Pick<ConnectOptions, 'maxPoolSize' | 'maxIdleTimeMS' | 'serverSelectionTimeoutMS'>;
+
+let listening = false;
+
+export async function connectMongo(uri: string, log: Logger, pool: MongoPoolOptions = {}): Promise<typeof mongoose> {
+  // Una sola vez: en serverless un arranque fallido se reintenta.
+  if (!listening) {
+    listening = true;
+    mongoose.connection.on('disconnected', () => log.warn('mongo desconectado'));
+    mongoose.connection.on('reconnected', () => log.info('mongo reconectado'));
+  }
   const conn = await mongoose.connect(uri, {
     serverSelectionTimeoutMS: 5000,
     writeConcern: { w: 'majority' },
+    ...pool,
   });
   log.info('mongo conectado');
   return conn;
