@@ -57,6 +57,24 @@ Diseño: `docs/superpowers/specs/2026-12-15-cuadreflow-design.md`. **Decisiones 
 - [x] 9.3 Contadores de `GET /periods/:id`: `alertsBySeverity` y `reconciledCents` (por moneda)
 - [x] 9.4 Coherencia de alertas con la revisión: manual/rematch resuelven las alertas de arrastre de las transacciones del match nuevo; reject/rematch reabren las del match viejo (misma transacción de Mongo)
 
+## V — Publicación en Vercel, plan gratuito (decidido el 2026-12-21)
+Objetivo: API en Vercel Functions con MongoDB Atlas M0, Upstash Redis y Vercel Blob; sin worker permanente. El despliegue con Docker (`deploy/`) se mantiene como alternativa.
+- [x] V0 Rama `feat/vercel` desde `main` y estas tareas en los PLAN de los dos repos.
+- [ ] V0.1 El usuario confirma la cuenta de Vercel y crea el clúster Atlas M0 y la base de Upstash (las direcciones de conexión van solo a las variables de Vercel).
+- [ ] V1.1 `src/lib/storage`: interfaz `put/get/delete/list` con versión disco (local y tests) y Vercel Blob (producción), elegida por variable de entorno.
+- [ ] V1.2 Cambiar los usos de `UPLOAD_DIR` y `EXPORT_DIR` (imports, vista previa, export, maintenance) a `storage`; tests en verde.
+- [ ] V1.3 Subida directa: ruta que firma el permiso de subida a Blob (sesión, rol owner, tipo y 20 MB) y ruta que registra el import ya subido; se mantienen las revisiones de tipo, macros y fórmulas.
+- [ ] V1.4 Descarga de exportaciones: redirección a un enlace de Blob de corta duración (mismos 404/409/410).
+- [ ] V2.1 Ejecutar normalizar, conciliar y exportar en proceso con `waitUntil` en lugar de BullMQ; el estado del trabajo vive en Mongo.
+- [ ] V2.2 `GET /jobs/:id` lee solo de Mongo.
+- [ ] V2.3 `POST /api/cron` protegida con `CRON_SECRET` (Bearer): barrido de maintenance, cierres colgados, exports vencidos y purga por retención; retoma trabajos cortados.
+- [ ] V2.4 Medir la conciliación de un mes grande frente a `maxDuration`; si se acerca, dividirla en partes reanudables.
+- [ ] V3.1 `api/index.ts` que reutiliza `createApp` y la conexión a Mongo entre invocaciones; `vercel.json` con `maxDuration` y el cron diario.
+- [ ] V3.2 Redis (Upstash, `rediss://`) solo para sesiones y límites; `.env.example` y `env.ts` con las variables nuevas (`BLOB_READ_WRITE_TOKEN`, `CRON_SECRET`, `STORAGE_DRIVER`).
+- [ ] V4.1 Desplegar, crear índices y usuario dueño con los scripts contra Atlas.
+- [ ] V4.2 Revisión de seguridad de lo nuevo (permiso de subida, cron) y README/`deploy/README.md` con Vercel como forma principal.
+Riesgos: Vercel Hobby no permite uso comercial; Atlas M0 tiene 512 MB; el cron de Hobby corre una vez al día.
+
 ## Notas / decisiones
 - 2026-12-16 (F4, 4.1b): `src/modules/matches/matches.review.service.ts` (`patch`, `createManual`); rutas `PATCH /matches/:id` y `POST /reconciliations/:id/matches` (cualquier rol). `version` = campo `version` del match. Transacción: `writeSeq` del período `open` (si no, 409 PERIOD_CLOSED) → match (409 CONFLICT si versión vieja, 409 INVALID_STATE si estado no admite la acción). Reject: `active:false`. Rematch: rechaza y crea manual `confirmed` (score 100, `expectedCents` = suma de ventas, sin comisión; pairKey = `pairKeyOf(matchKey)`; si existe un rechazado con el mismo pairKey se reactiva). Solo parejas 1:1/1:N/N:1, máx. 5 por lado. Alias: `learn` solo en 1:1 con `refSig` en ambos y `breakdown.reference.s < 0.85` (manual/rematch: `fuzzyRef` de las firmas, sin número compartido); `unlearn` al rechazar si `reference.detail` empieza por «Alias aprendido». `activity` se registra tras el commit (el repo no usa sesión; no deja rastro de acciones abortadas) con `requestId`; acciones nuevas `match.rematch`/`match.manual`. Stats de la corrida: no se tocan (no hay contadores por estado). Pendiente: `rematch`/manual no recalculan comisión POS.
 - 2026-12-16 (F4): 4.1c `aliases` listo (`aliasesRoutes()` sin montar en `app.ts`: `api.use('/aliases', aliasesRoutes());` tras `/templates`). Modelo con `source`/`createdBy`; `learn`/`unlearn` exportados del service para 4.1b. Respuestas bajo `{data:{items,nextCursor}}`; POST/DELETE solo `owner`; cursor local (base64url del `_id`).
